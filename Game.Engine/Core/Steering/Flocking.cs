@@ -6,14 +6,24 @@ namespace Game.Engine.Core.Steering
     public static class Flocking
     {
         /// <summary>
-        /// Applies authentic solid-disc non-penetration position relaxation (PBD)
-        /// with local cursor compaction and soft straggler cohesion bounding across ships within a fleet.
+        /// Applies solid-disc non-penetration relaxation with local cursor compaction and soft straggler
+        /// cohesion across ships within a fleet. Routes a <see cref="Game.API.Common.Models.Hook.FlockVelocityCoupling"/>
+        /// fraction of displacement through <see cref="Ship.PendingFlockImpulse"/> (zero position snap at 1.0).
+        /// Zero-allocation for fleets up to 128 ships.
         /// </summary>
         public static void Relaxation(Fleet fleet)
         {
             var ships = fleet?.Ships;
-            if (ships == null || ships.Count < 2)
+            if (ships == null)
                 return;
+
+            int count = ships.Count;
+            if (count < 2)
+            {
+                for (int i = 0; i < count; i++)
+                    ships[i].PendingFlockImpulse = Vector2.Zero;
+                return;
+            }
 
             var hook = fleet.World?.Hook;
             if (hook == null)
@@ -21,7 +31,11 @@ namespace Game.Engine.Core.Steering
 
             float solidDiameter = hook.FlockSolidDiameter;
             if (solidDiameter <= 0.001f)
+            {
+                for (int i = 0; i < count; i++)
+                    ships[i].PendingFlockImpulse = Vector2.Zero;
                 return;
+            }
 
             float pushStiffness = hook.FlockPushStiffness;
             float cohesionDistance = hook.FlockCohesionDistance;
@@ -29,16 +43,23 @@ namespace Game.Engine.Core.Steering
             int iterations = Math.Max(1, hook.FlockRelaxationIterations);
             int spawnRampTicks = hook.ShipSpawnRampTicks;
             float settledPushScale = hook.ShipSpawnSettledPushScale;
+            float compactionRadius = hook.FlockCursorCompactionRadius;
+            float compactionRadiusSq = compactionRadius * compactionRadius;
+            float cursorPull = hook.FlockCursorPullStrength;
+            float velocityCoupling = Math.Clamp(hook.FlockVelocityCoupling, 0f, 1f);
+            float stepTimeMs = hook.StepTime > 0 ? hook.StepTime : 40f;
 
             float momSq = fleet.FleetMomentum.LengthSquared();
             Vector2 fleetForward = momSq > 1e-8f
                 ? fleet.FleetMomentum / MathF.Sqrt(momSq)
                 : new Vector2(MathF.Cos(fleet.FleetAngle), MathF.Sin(fleet.FleetAngle));
 
-            int count = ships.Count;
-
+            Span<Vector2> workPos = count <= 128 ? stackalloc Vector2[count] : new Vector2[count];
             Span<Vector2> displacements = count <= 128 ? stackalloc Vector2[count] : new Vector2[count];
             Span<float> weights = count <= 128 ? stackalloc float[count] : new float[count];
+
+            for (int i = 0; i < count; i++)
+                workPos[i] = ships[i].Position;
 
             Vector2 mousePos = fleet.FleetCenter + fleet.AimTarget;
 
@@ -47,24 +68,22 @@ namespace Game.Engine.Core.Steering
                 displacements.Clear();
                 weights.Clear();
 
-                // 1. Local Cursor Compaction (Spatial Pull)
-                // Drives ships physically into the smaller 0.95x solidDiameter bounds without kinematic heading convergence.
-                // Using a PBD spatial pull preserves perfect 2D formation and completely eliminates heading jitter 
-                // and line-collapse for small fleets.
-                for (int i = 0; i < count; i++)
+                // 1. Local Cursor Compaction (Spatial Pull) in scaled remake units.
+                if (compactionRadius > 0.001f && cursorPull > 0f)
                 {
-                    var ship = ships[i];
-                    if (ship.SpawnTicksRemaining > 0)
-                        continue;
-
-                    Vector2 toMouse = mousePos - ship.Position;
-                    float distSq = toMouse.LengthSquared();
-                    if (distSq < 60.0f * 60.0f && distSq > 0.001f)
+                    for (int i = 0; i < count; i++)
                     {
-                        float dist = MathF.Sqrt(distSq);
-                        // Gentle pull (max 0.4px per iteration at exact center) fading to 0 at 60px
-                        float pull = 0.4f * (1.0f - (dist / 60.0f));
-                        ship.Position += (toMouse / dist) * pull;
+                        if (ships[i].SpawnTicksRemaining > 0)
+                            continue;
+
+                        Vector2 toMouse = mousePos - workPos[i];
+                        float distSq = toMouse.LengthSquared();
+                        if (distSq < compactionRadiusSq && distSq > 0.001f)
+                        {
+                            float dist = MathF.Sqrt(distSq);
+                            float pull = cursorPull * (1.0f - (dist / compactionRadius));
+                            workPos[i] += (toMouse / dist) * pull;
+                        }
                     }
                 }
 
@@ -74,17 +93,16 @@ namespace Game.Engine.Core.Steering
                     Vector2 center = fleet.FleetCenter;
                     for (int i = 0; i < count; i++)
                     {
-                        var ship = ships[i];
-                        if (ship.SpawnTicksRemaining > 0)
+                        if (ships[i].SpawnTicksRemaining > 0)
                             continue;
 
-                        Vector2 toCenter = center - ship.Position;
+                        Vector2 toCenter = center - workPos[i];
                         float distSq = toCenter.LengthSquared();
                         if (distSq > cohesionDistance * cohesionDistance)
                         {
                             float dist = MathF.Sqrt(distSq);
                             Vector2 pull = (toCenter / dist) * ((dist - cohesionDistance) * cohesionWeight);
-                            ship.Position += pull;
+                            workPos[i] += pull;
                         }
                     }
                 }
@@ -92,20 +110,20 @@ namespace Game.Engine.Core.Steering
                 // 3. Pairwise solid-disc non-penetration pass with local mouse proximity compaction
                 for (int i = 0; i < count; i++)
                 {
-                    var posA = ships[i].Position;
+                    var posA = workPos[i];
                     int spawnA = ships[i].SpawnTicksRemaining;
 
                     for (int j = i + 1; j < count; j++)
                     {
-                        var posB = ships[j].Position;
+                        var posB = workPos[j];
                         var rVec = posB - posA;
                         float distSq = rVec.LengthSquared();
 
-                        // Local compaction: only shrink the resting solid disc diameter for ships in the immediate vicinity of the mouse cursor
-                        // Empirically tuned to match original game: ~5% max compaction, falling off at 60px distance.
                         Vector2 midPoint = (posA + posB) * 0.5f;
                         float distToMouse = Vector2.Distance(midPoint, mousePos);
-                        float localScale = 0.95f + 0.05f * Math.Clamp(distToMouse / 60.0f, 0.0f, 1.0f);
+                        float localScale = compactionRadius > 0.001f
+                            ? 0.95f + 0.05f * Math.Clamp(distToMouse / compactionRadius, 0.0f, 1.0f)
+                            : 1.0f;
                         float pairSolidDiameter = solidDiameter * localScale;
 
                         Vector2 rawPush;
@@ -113,13 +131,11 @@ namespace Game.Engine.Core.Steering
                         {
                             float dist = MathF.Sqrt(distSq);
                             float overlap = pairSolidDiameter - dist;
-                            // Smooth quadratic factor: goes smoothly to 0 as dist approaches pairSolidDiameter
                             float smooth = 1.0f - (dist / pairSolidDiameter);
                             rawPush = (rVec / dist) * (overlap * 0.5f * pushStiffness * (0.5f + 0.5f * smooth));
                         }
                         else if (distSq <= 0.001f)
                         {
-                            // Distinct radial dispersal for identical position spawn bursts
                             float angle = (float)(i * 2.39996323f + j);
                             rawPush = new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * (pairSolidDiameter * 0.5f * pushStiffness);
                         }
@@ -136,14 +152,32 @@ namespace Game.Engine.Core.Steering
                     }
                 }
 
-                // Apply accumulated pairwise displacements smoothly
+                // Apply accumulated pairwise displacements onto the working buffer
                 for (int i = 0; i < count; i++)
                 {
                     if (weights[i] > 0.001f)
                     {
-                        ships[i].Position += displacements[i] / MathF.Max(1.0f, MathF.Sqrt(weights[i]));
+                        workPos[i] += displacements[i] / MathF.Max(1.0f, MathF.Sqrt(weights[i]));
                     }
                 }
+            }
+
+            float invStepMs = velocityCoupling / stepTimeMs;
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 totalDisp = workPos[i] - ships[i].Position;
+                if (float.IsNaN(totalDisp.X) || float.IsNaN(totalDisp.Y) || float.IsInfinity(totalDisp.X) || float.IsInfinity(totalDisp.Y))
+                {
+                    ships[i].PendingFlockImpulse = Vector2.Zero;
+                    continue;
+                }
+
+                if (velocityCoupling < 0.9999f)
+                    ships[i].Position += totalDisp * (1.0f - velocityCoupling);
+
+                ships[i].PendingFlockImpulse = velocityCoupling > 0.0001f
+                    ? totalDisp * invStepMs
+                    : Vector2.Zero;
             }
         }
 

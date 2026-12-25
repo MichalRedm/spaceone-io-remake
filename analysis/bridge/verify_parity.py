@@ -97,6 +97,15 @@ def build_golden_scenarios(default_hook: dict[str, Any]) -> list[dict[str, Any]]
             "Inputs": [{"Tick": t, "AimTargetX": 22.0, "AimTargetY": 8.0} for t in range(25)],
         },
         {
+            "Name": "n8_legacy_pbd_override",
+            "HookOverrides": {"FlockVelocityCoupling": 0.0},
+            "TotalTicks": 25,
+            "FleetAngle": 0.0,
+            "FleetTurnSign": 1.0,
+            "InitialShips": _make_grid_ships(8, 16.0, v8, 0.0, 0.0),
+            "Inputs": [{"Tick": t, "AimTargetX": 22.0, "AimTargetY": 8.0} for t in range(25)],
+        },
+        {
             "Name": "n5_to_n6_spawn_shootback",
             "HookOverrides": {},
             "TotalTicks": 20,

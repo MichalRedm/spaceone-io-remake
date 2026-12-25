@@ -108,20 +108,26 @@ def run_benchmark(max_files: int = 4, max_slices: int = 18) -> dict:
             break
     slices = slices[:max_slices]
 
+    legacy_hook = HookConfig(**hook.__dict__)
+    legacy_hook.flock_velocity_coupling = 0.0
+    legacy_hook.flock_cursor_compaction_radius = 60.0
+    legacy_hook.flock_cursor_pull_strength = 0.40
+    legacy_hook.flock_steering_fade_radius = 100.0
+
     models = {
-        "RemakePositionPBD": RemakePositionPBDFlocking(),
-        "VelocityCoupledXPBD": VelocityCoupledXPBDFlocking(beta=0.6),
-        "ContinuousSpringDamper": ContinuousSpringDamperFlocking(),
+        "RemakeVelocityCoupled (live)": (RemakePositionPBDFlocking(), hook),
+        "LegacyPositionPBD (coupling=0)": (RemakePositionPBDFlocking(), legacy_hook),
+        "ContinuousSpringDamper": (ContinuousSpringDamperFlocking(), hook),
     }
 
     report: dict[str, dict] = {}
-    for name, flock in models.items():
+    for name, (flock, model_hook) in models.items():
         rdf_w1, nn_w1, ov_rate, cv_sim, cv_orig_2t, cv_err_2t = [], [], [], [], [], []
         hd_sim, hd_orig_2t, hd_err_2t, c_h10, chatter = [], [], [], [], []
         for sl in slices:
             op = np.asarray(sl.positions, dtype=np.float64)
             ov = np.asarray(sl.velocities, dtype=np.float64)
-            sp, sv = _rollout_model(sl, hook, scaler, flock)
+            sp, sv = _rollout_model(sl, model_hook, scaler, flock)
             aim_angs = np.array([math.atan2(d[1], d[0]) for d in sl.dbf], dtype=np.float64)
             sc = evaluate_scorecard(
                 op,
