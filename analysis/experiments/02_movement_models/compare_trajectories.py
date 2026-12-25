@@ -74,7 +74,11 @@ def extract_continuous_tracks(
                 if fleet.get("isDashing", False):
                     continue
                 for cell in fleet.get("cells", []):
-                    if not cell["isBullet"]:
+                    if (
+                        not cell.get("isBullet", False)
+                        and not cell.get("isFood", False)
+                        and not cell.get("isInDecay", False)
+                    ):
                         if f_id not in fleet_history:
                             fleet_history[f_id] = []
                         fleet_history[f_id].append(
@@ -84,8 +88,8 @@ def extract_continuous_tracks(
                                 "y": float(cell["y"]),
                                 "vx": float(cell["velX"]),
                                 "vy": float(cell["velY"]),
-                                "bftx": float(fleet.get("bftx", 0.0)),
-                                "bfty": float(fleet.get("bfty", 0.0)),
+                                "dbfx": float(fleet.get("dbfx", 1.0)),
+                                "dbfy": float(fleet.get("dbfy", 0.0)),
                                 "size": f_size,
                             }
                         )
@@ -145,9 +149,9 @@ def run_benchmark(
             initial_vel = np.array([track[0]["vx"], track[0]["vy"]])
             f_size = track[0]["size"]
 
-            # Drive strictly from recorded player cursor input (bft), never future displacement angle!
+            # Drive strictly from server-latched unit aim direction `dbf` (NOT perpendicular `bft`).
             angles = [
-                math.atan2(track[i]["bfty"], track[i]["bftx"])
+                math.atan2(track[i + 1]["dbfy"], track[i + 1]["dbfx"])
                 for i in range(len(track) - 1)
             ]
 

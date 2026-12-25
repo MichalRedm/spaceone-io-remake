@@ -22,9 +22,9 @@ from analysis.metrics.scorecard import compute_innovation_aic_bic
 from analysis.models.model_zoo import get_all_models, BaseMovementModel, wrap_angle
 
 
-def _extract_input_headings(samples: List[Dict[str, Any]], input_mode: str = "bft") -> np.ndarray:
-    """Returns normalized steering input unit vectors from `bft` (player cursor) or `dbf` (server heading)."""
-    key = "target_pos" if input_mode == "bft" else "heading"
+def _extract_input_headings(samples: List[Dict[str, Any]], input_mode: str = "dbf") -> np.ndarray:
+    """Returns normalized steering input unit vectors from `dbf` (true unit aim direction) or legacy `bft` (90°-transversal)."""
+    key = "heading" if input_mode == "dbf" else "target_pos"
     vecs = []
     for s in samples[:-1]:
         raw = s.get(key, s.get("heading", [1.0, 0.0]))
@@ -40,7 +40,7 @@ def _extract_input_headings(samples: List[Dict[str, Any]], input_mode: str = "bf
 def evaluate_trajectory_metrics(
     model: BaseMovementModel,
     track: Dict[str, Any],
-    input_mode: str = "bft",
+    input_mode: str = "dbf",
 ) -> Dict[str, float]:
     samples = track["samples"]
     n_samples = len(samples)
@@ -99,7 +99,7 @@ def compute_dataset_loss(
     w_p: float = 1.0,
     w_v: float = 1.5,
     w_th: float = 2.0,
-    input_mode: str = "bft",
+    input_mode: str = "dbf",
 ) -> float:
     model.set_params_from_array(param_values)
     losses = []
@@ -113,7 +113,7 @@ def compute_dataset_loss(
 def tune_model(
     model: BaseMovementModel,
     train_tracks: List[Dict[str, Any]],
-    input_mode: str = "bft",
+    input_mode: str = "dbf",
 ) -> Dict[str, Any]:
     init_params = model.get_initial_params()
     bounds = model.param_bounds
@@ -142,7 +142,7 @@ def tune_model(
 def evaluate_model_on_dataset(
     model: BaseMovementModel,
     tracks: List[Dict[str, Any]],
-    input_mode: str = "bft",
+    input_mode: str = "dbf",
 ) -> Dict[str, float]:
     pos_rmses = []
     vel_rmses = []
@@ -194,7 +194,7 @@ def evaluate_model_on_dataset(
 def run_pipeline(
     dataset_path: str,
     output_json_path: str,
-    input_mode: str = "bft",
+    input_mode: str = "dbf",
 ):
     with open(dataset_path, "r") as f:
         dataset = json.load(f)
@@ -275,9 +275,9 @@ def main():
     )
     parser.add_argument(
         "--input-mode",
-        choices=("bft", "dbf"),
-        default="bft",
-        help="Steering input signal: 'bft' (player cursor offset, default) or 'dbf' (server heading).",
+        choices=("dbf", "bft"),
+        default="dbf",
+        help="Steering input signal: 'dbf' (true unit aim direction, default) or 'bft' (legacy 90°-transversal bar).",
     )
     args = parser.parse_args()
     run_pipeline(args.dataset, args.output, input_mode=args.input_mode)

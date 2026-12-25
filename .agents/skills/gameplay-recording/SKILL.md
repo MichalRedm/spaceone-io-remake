@@ -179,7 +179,7 @@ Open the `.mp4` with `read_file` to verify PixiJS glow/particles, DOM HUD scalin
 ### Playbook E: Original vs. Remake Physics Visual & Digital Twin Comparison
 1. Mine clean, low-jitter original gameplay segments by physics regime:
    ```powershell
-   uv run --project analysis python -m analysis mine-clips --regime multi_steady_far_cursor --duration 15 --top-k 5
+   uv run --project analysis python -m analysis mine-clips --regime multi_large_cruise --duration 15 --top-k 5
    uv run --project analysis python -m analysis mine-clips --regime spawn_shootback_births --duration 12 --top-k 5
    ```
    *(Or manually inspect archived captures with `uv run --project tools/recorder python -m tools.recorder original list --detailed` and `original inspect 2LTLT1~F`.)*

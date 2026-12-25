@@ -32,6 +32,8 @@ from tools.recorder.original_format import list_original_recordings, resolve_ori
 from tools.recorder.timeparse import format_timestamp
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+# Original S2C `0x10` transmits unit aim direction `dbf` (not cursor distance); synthesize far-cursor AimTarget.
+DEFAULT_AIM_TARGET_DIST_ORIG_PX = 300.0
 
 
 def _sanitize_json(obj: Any) -> Any:
@@ -276,8 +278,8 @@ def build_digital_twin_s1rec(
 ) -> dict[str, Any]:
     """
     Reconstructs a Digital Twin `.s1rec` archive from an original Spaceone.io slice using the
-    exact same player inputs (`bft`, dash starts, ship births), centered at `(0, 0)` with safe
-    non-OOB arena bounds.
+    exact same player inputs (true `dbf` unit aim direction, dash starts, ship births), centered
+    at `(0, 0)` with safe non-OOB arena bounds.
     """
     rec_path = resolve_original_recording(recording_id)
     frames, meta = _extract_my_fleet_window(rec_path, start_sec, end_sec)
@@ -332,8 +334,15 @@ def build_digital_twin_s1rec(
         cur = frames[i]
         prv = frames[i - 1]
         dk = max(1, int(cur["tick_index"] - prv["tick_index"]))
-        bftx = cur["bft"][0] * world_scale
-        bfty = cur["bft"][1] * world_scale
+        # Drive AimTarget strictly from unit aim direction `dbf` (NOT perpendicular `bft` front bar).
+        dbf_x, dbf_y = float(cur["dbf"][0]), float(cur["dbf"][1])
+        dbf_len = math.hypot(dbf_x, dbf_y)
+        if dbf_len > 1e-6:
+            ux, uy = dbf_x / dbf_len, dbf_y / dbf_len
+        else:
+            ux, uy = math.cos(fleet_ang0), math.sin(fleet_ang0)
+        aim_x = ux * DEFAULT_AIM_TARGET_DIST_ORIG_PX * world_scale
+        aim_y = uy * DEFAULT_AIM_TARGET_DIST_ORIG_PX * world_scale
         boost = bool(cur["is_dashing"] and not prv["is_dashing"])
         add_ships = 0
         # Only infer births on contiguous single-tick transitions so death+respawn inside a gap cannot over-add.
@@ -351,8 +360,8 @@ def build_digital_twin_s1rec(
             inputs.append(
                 {
                     "Tick": cur_tick,
-                    "AimTargetX": bftx,
-                    "AimTargetY": bfty,
+                    "AimTargetX": aim_x,
+                    "AimTargetY": aim_y,
                     "Boost": boost if is_final else False,
                     "Shoot": False,
                     "AddShips": add_ships if is_final else 0,
@@ -518,12 +527,12 @@ def build_digital_twin_s1rec(
         dtype=np.float64,
     )
     sim_arr_ms = np.maximum.accumulate(sim_arr_ms)
-    bft_angs = np.array([math.atan2(fr["bft"][1], fr["bft"][0]) for fr in frames[:t_common]], dtype=np.float64)
+    aim_angs = np.array([math.atan2(fr["dbf"][1], fr["dbf"][0]) for fr in frames[:t_common]], dtype=np.float64)
+    # Keep steady constant-`dbf` cruise frames (do NOT mask out ZOH repeats here).
     valid_mask = np.array(
         [
             (
                 (fr["delta_ticks"] == 1 if idx == 0 else (fr["tick_index"] - frames[idx - 1]["tick_index"]) == 1)
-                and not fr["zoh_repeat"]
                 and not fr["is_dashing"]
             )
             for idx, fr in enumerate(frames[:t_common])
@@ -536,7 +545,7 @@ def build_digital_twin_s1rec(
         orig_vel_frames=orig_v_list[:t_common],
         sim_pos_frames=sim_pos_list[:t_common],
         sim_vel_frames=sim_vel_list[:t_common],
-        bft_angles=bft_angs,
+        aim_angles=aim_angs,
         valid_step_mask=valid_mask,
         tick_ms=step_ms,
         orig_arrival_ms=orig_arr_ms,

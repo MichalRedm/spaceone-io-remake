@@ -36,7 +36,7 @@ def test_digital_twin_builder_and_clip_miner_on_archived_playback(tmp_path: Path
     if not (DEFAULT_ORIGINAL_PLAYBACK_DIR / "2LTLT1~F").is_file():
         pytest.skip("Archived recording 2LTLT1~F not present in workspace.")
 
-    clips = mine_golden_clips(regime="multi_steady_far_cursor", duration_sec=6.0, top_k=2, max_files=2)
+    clips = mine_golden_clips(regime="multi_large_cruise", duration_sec=6.0, top_k=2, max_files=2)
     assert len(clips) >= 1
     assert clips[0]["end_sec"] > clips[0]["start_sec"]
 
@@ -100,7 +100,8 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
             "estimated_lag_ms": 140.0,
             "zoh_repeat": False,
             "is_dashing": False,
-            "bft": (300.0, 0.0),
+            # `bft` is perpendicular +90 deg front bar; Digital Twin must steer along `dbf` (+X), NOT `bft` (+Y).
+            "bft": (0.0, 300.0),
             "dbf": (1.0, 0.0),
             "ships": [
                 {"id": 1, "x": 0.0, "y": -15.0, "velX": 12.0, "velY": 0.0},
@@ -119,7 +120,8 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
             "estimated_lag_ms": 140.0,
             "zoh_repeat": False,
             "is_dashing": False,
-            "bft": (300.0, 0.0),
+            # `bft` is perpendicular +90 deg front bar; Digital Twin must steer along `dbf` (+X), NOT `bft` (+Y).
+            "bft": (0.0, 300.0),
             "dbf": (1.0, 0.0),
             "ships": [
                 {"id": 1, "x": 36.0, "y": -15.0, "velX": 12.0, "velY": 0.0},
@@ -138,7 +140,8 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
             "estimated_lag_ms": 5.0,
             "zoh_repeat": False,
             "is_dashing": False,
-            "bft": (300.0, 0.0),
+            # `bft` is perpendicular +90 deg front bar; Digital Twin must steer along `dbf` (+X), NOT `bft` (+Y).
+            "bft": (0.0, 300.0),
             "dbf": (1.0, 0.0),
             "ships": [
                 {"id": 1, "x": 48.0, "y": -15.0, "velX": 12.0, "velY": 0.0},
@@ -166,6 +169,7 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
         return orig_eval(*args, **kwargs)
 
     captured_add_ships: list[int] = []
+    captured_aims: list[tuple[float, float]] = []
     orig_make_sim = dt_mod.make_remake_mirror_simulator
 
     def _spy_make_sim(*args, **kwargs):
@@ -174,6 +178,7 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
 
         def _spy_step(state, ctrl, hook):
             captured_add_ships.append(int(ctrl.add_ships))
+            captured_aims.append((float(ctrl.aim_target_x), float(ctrl.aim_target_y)))
             return orig_step(state, ctrl, hook)
 
         sim.step = _spy_step
@@ -203,4 +208,7 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
     assert captured_sim_arr == [500.0, 760.0, 760.0]
     # Multi-tick gap (dk=3) must not enqueue add_ships.
     assert captured_add_ships == [0, 0, 0, 0]
+    # AimTarget must track `dbf` (+X), never perpendicular `bft` (+Y).
+    assert len(captured_aims) == 4
+    assert all(ax > 100.0 and abs(ay) < 1e-6 for ax, ay in captured_aims)
     assert math.isfinite(summary["scorecard"]["game_feel"]["rendered_60fps_rmse_mvw"])

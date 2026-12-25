@@ -3,7 +3,8 @@ Weak-Form Sparse Identification of Nonlinear Dynamics for Interacting Particle S
 
 Uses compactly supported smooth temporal weighting phi(t) = (u * (1 - u))^2 over short windows
 to suppress `int32` wire truncation noise, and solves STRidge over symmetry-preserving pairwise
-repulsion, relative-velocity damping/alignment, cohesion, and cursor-compaction basis terms.
+repulsion, relative-velocity damping/alignment, cohesion, and target-direction relaxation basis terms.
+Uses true unit aim vector `dbf` (`dbfx, dbfy`); `bft` is the perpendicular front bar and is NOT mouse position.
 """
 
 from __future__ import annotations
@@ -22,14 +23,13 @@ BASIS_NAMES: tuple[str, ...] = (
     "repulse_inv_r2",
     "vel_align_45",
     "centroid_cohesion_60",
-    "cursor_pull_60",
 )
 
 
 def _compute_ship_features(
     p: np.ndarray,
     v: np.ndarray,
-    bft_vec: np.ndarray,
+    dbf_vec: np.ndarray,
     v_cruise: float,
 ) -> np.ndarray:
     """Computes `(N, 2, K)` vector-valued basis features for one tick."""
@@ -38,9 +38,8 @@ def _compute_ship_features(
     feats = np.zeros((n, 2, k), dtype=np.float64)
 
     centroid = np.mean(p, axis=0)
-    mouse_pos = centroid + bft_vec
-    bft_len = float(np.hypot(bft_vec[0], bft_vec[1]))
-    u_target = bft_vec / bft_len if bft_len > 1e-3 else np.array([1.0, 0.0])
+    dbf_len = float(np.hypot(dbf_vec[0], dbf_vec[1]))
+    u_target = dbf_vec / dbf_len if dbf_len > 1e-3 else np.array([1.0, 0.0])
 
     for i in range(n):
         # 0: target velocity relaxation (V_cruise * u_target - v_i)
@@ -71,11 +70,6 @@ def _compute_ship_features(
             if dc > 60.0:
                 feats[i, :, 6] = (tc / dc) * (dc - 60.0)
 
-        tm = mouse_pos - p[i]
-        dm = float(np.hypot(tm[0], tm[1]))
-        if 1e-3 < dm < 60.0:
-            feats[i, :, 7] = (tm / dm) * (1.0 - dm / 60.0)
-
     return feats
 
 
@@ -88,11 +82,13 @@ class WSINDyFlockingIdentifier:
         threshold: float = 0.02,
         ridge_alpha: float = 1e-4,
         max_iter: int = 10,
+        mask_zoh: bool = False,
     ) -> None:
         self.window_len = max(2, int(window_len))
         self.threshold = float(threshold)
         self.ridge_alpha = float(ridge_alpha)
         self.max_iter = max(1, int(max_iter))
+        self.mask_zoh = bool(mask_zoh)
 
     def _build_weak_system(self, slices: Sequence[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
         w = self.window_len
@@ -106,23 +102,23 @@ class WSINDyFlockingIdentifier:
         for sl in slices:
             pos = np.asarray(sl["positions"], dtype=np.float64)
             vel = np.asarray(sl["velocities"], dtype=np.float64)
-            bft = np.asarray(sl["bft"], dtype=np.float64)
+            dbf = np.asarray(sl["dbf"], dtype=np.float64)
             if pos.ndim != 3 or pos.shape[0] <= w or pos.shape[1] < 2:
                 continue
             t_len, n_ships, _ = pos.shape
             v_cruise = float(sl.get("v_cruise", np.median(np.hypot(vel[..., 0], vel[..., 1]))))
 
             # Precompute per-tick basis features and 1-tick dv.
-            # Per protocol semantics, packet k's `bft` is the server-latched input that drove
-            # transition (k-1) -> k, so `dv_all[t] = vel[t+1] - vel[t]` pairs with `bft[t+1]`.
+            # Per protocol semantics, packet k's `dbf` is the server-latched unit aim direction
+            # that drove transition (k-1) -> k, so `dv_all[t] = vel[t+1] - vel[t]` pairs with `dbf[t+1]`.
             dv_all = vel[1:] - vel[:-1]
             feat_all = np.stack(
-                [_compute_ship_features(pos[t], vel[t], bft[t + 1], v_cruise) for t in range(t_len - 1)],
+                [_compute_ship_features(pos[t], vel[t], dbf[t + 1], v_cruise) for t in range(t_len - 1)],
                 axis=0,
             )  # shape (T-1, N, 2, K)
 
             dtks = sl.get("delta_ticks")
-            zoh = sl.get("is_bft_zoh_repeat")
+            zoh = sl.get("is_dbf_zoh_repeat") if self.mask_zoh else None
             for t0 in range(0, (t_len - 1) - w + 1):
                 if dtks is not None and any(int(dtks[t0 + m + 1]) != 1 for m in range(w)):
                     continue
