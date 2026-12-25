@@ -35,19 +35,13 @@ Data extracted from 41 binary playback sessions (`reference/space1-original/serv
 
 ## 3. Current Engine Architecture & Calibration
 
-### A. Localized PBD Spatial Pull & Local Scale (`Flocking.cs`)
-- In `Game.Engine/Core/Steering/Flocking.cs`:
-  - Solid-disc Position-Based Dynamics (PBD) relaxation applies a localized pairwise scale factor:
-    $$\text{localScale} = 0.95 + 0.05 \cdot \mathrm{clamp}\left(\frac{d_{\text{mouse}}}{60.0}, 0.0, 1.0\right)$$
-  - Ships within $60\text{ px}$ of the cursor receive a gentle physical spatial pull (up to $0.4\text{ px}$ per tick at the center), pulling them into the relaxed $0.95\times$ solid bounds.
-  - Because this is a 2D spatial pull rather than a directional heading alteration, small fleets (3–5 ships) maintain their natural 2D formation (triangle/circle) and do not collapse into single-file lines.
+### A. Velocity-Coupled PBD Relaxation & Scaled Radii (`Flocking.cs`, `Ship.cs`, `Hook.cs`)
+- In `Game.Engine/Core/Steering/Flocking.cs`, all relaxation passes (local cursor compaction, straggler cohesion, pairwise Jacobi solid-disc non-penetration) run on a stack-allocated `workPos` buffer using Hook-configured scaled radii (`FlockCursorCompactionRadius = 37.5f`, `FlockCursorPullStrength = 0.25f`).
+- Total displacement is split by `Hook.FlockVelocityCoupling` (`1.0f` default = zero position teleport, `0.0f` = legacy position-only PBD) and routed into `Ship.PendingFlockImpulse`.
+- `Ship.Think()` strips previous-tick `Ship.FlockVelocity` before computing propulsion heading (eliminating feedback chatter), updates `FlockVelocity = Clamp(FlockVelocity * FlockVelocityDamping + PendingFlockImpulse)` (`0.30f` retention, `0.40f * effectiveSpeed` cap), and adds it to `Momentum`.
 
-### B. Proximity-Faded Steering (`Fleet.cs`)
-- In `Game.Engine/Core/Fleet.cs`:
-  - When the cursor is distant, ships bias their heading towards the target ray (up to $\omega_{\max} = 0.08\text{ rad} \approx 4.5^\circ$).
-  - As a ship approaches the cursor ($< 100\text{ px}$), this angular convergence smoothly fades to zero:
-    $$\omega_{\text{conv}} = 0.08 \cdot \mathrm{clamp}\left(\frac{d_{\text{mouse}}}{100.0}, 0.0, 1.0\right)$$
-  - Fading to zero prevents ships from crossing the cursor axis, eliminating tornado orbits and high-frequency heading chatter.
+### B. Proximity-Faded Steering (`Fleet.cs`, `Hook.cs`)
+- `Fleet.Think()` reads `Hook.FlockMaxConvergenceAngle` (`0.08f` rad) and `Hook.FlockSteeringFadeRadius` (`62.5f` remake units, scaled from `100 orig px`) to smoothly fade angular convergence to zero near the cursor.
 
 ### C. Spawn Shootback, Dead-Reckoning Lead & Lateral PBD Isolation (`Hook.cs`, `Fleet.cs`, `Ship.cs`, `Flocking.cs`)
 - Verified across `23` original playback recordings (`120` unclipped true new-ID births, `100` cruising births in `reference/space1-original/server-ansible/record/playback/*`), newborn ships spawn at the exact arithmetic centroid of the existing fleet (`prev_centroid`, `epn_d = 0.61–0.99 px`, zero random box jitter `epn_l = +0.11 px`) and advance tick `0` at reduced speed (`v_ratio ≈ 0.09–0.28x`).
@@ -109,9 +103,9 @@ Fresh baselines captured using the new framework with **true unit aim vector `db
 - **Semi-implicit Euler residual (`run_flocking_dissection.py`, 4 files, 109 slices)**: `close < 26px` (`n=30,266`): `p50=1.0, p95=1.4142, p99=1.4142`; `far > 38px` (`n=7,572`): `p50=0.0, p95=1.4142, p99=1.4142` — confirms original swarm forces acted through **velocity**, not position-only PBD.
 - **WSINDy linear isotropic check (`725,271` force-map samples, `193,328` true-`dbf` weak-form rows)**: $R^2 = 0.4201$ (up from `0.0106` under perpendicular `bft`), with remaining variance driven by period-2 server velocity ripple and non-linear/constraint-projected separation.
 - **Layered benchmark (`run_flocking_benchmark.py`, 18 slices, consistent `world_scale`, 2-tick smoothed original dispersion `speed_cv = 0.0584`, `heading_std = 4.373 deg`)**:
-  - `RemakePositionPBD`: `rdf_wasserstein = 6.621`, `nn_dist_wasserstein = 3.019`, `overlap = 1.33%`, `speed_cv_sim = 0.0141` (`err_2tick = 0.0453`), `heading_std_sim = 4.078 deg` (`err_2tick = 1.129 deg`), `centroid_rmse_h10 = 17.830 orig px`, `chatter = 0.01708`.
-  - `VelocityCoupledXPBD (beta=0.6)`: `rdf_wasserstein = 7.229`, `nn_dist_wasserstein = 3.427`, `overlap = 1.81%`, `speed_cv_sim = 0.0274` (`err_2tick = 0.0305`), `heading_std_sim = 5.219 deg` (`err_2tick = 1.321 deg`), `centroid_rmse_h10 = 18.764 orig px`, `chatter = 0.01614`.
-  - `ContinuousSpringDamper` (un-tuned prototype): `rdf_wasserstein = 31.214`, `nn_dist_wasserstein = 9.726`, `overlap = 2.30%`, `speed_cv_sim = 0.1647` (`err_2tick = 0.1148`), `heading_std_sim = 27.415 deg` (`err_2tick = 27.300 deg`), `centroid_rmse_h10 = 30.126 orig px`, `chatter = 0.03070`.
+  - `RemakeVelocityCoupled (live)`: `rdf_wasserstein = 6.445`, `nn_dist_wasserstein = 3.018`, `overlap = 1.89%`, `speed_cv_sim = 0.0334` (`err_2tick = 0.0238`), `heading_std_sim = 3.804 deg` (`err_2tick = 1.393 deg`), `centroid_rmse_h10 = 17.937 orig px`, `chatter = 0.01760`.
+  - `LegacyPositionPBD (coupling=0)`: `rdf_wasserstein = 6.621`, `nn_dist_wasserstein = 3.019`, `overlap = 1.33%`, `speed_cv_sim = 0.0141` (`err_2tick = 0.0453`), `heading_std_sim = 4.078 deg` (`err_2tick = 1.129 deg`), `centroid_rmse_h10 = 17.830 orig px`, `chatter = 0.01708`.
+  - `ContinuousSpringDamper` (un-tuned prototype): `rdf_wasserstein = 31.217`, `nn_dist_wasserstein = 9.723`, `overlap = 2.30%`, `speed_cv_sim = 0.1656` (`err_2tick = 0.1152`), `heading_std_sim = 27.434 deg` (`err_2tick = 27.361 deg`), `centroid_rmse_h10 = 30.126 orig px`, `chatter = 0.03070`.
 - **Spawn shootback (`run_spawn_shootback_analysis.py`, 162 clean `k = -3..+15` births)**:
   - Original `v_ratio = [0.427, 1.160, 0.912, 1.080, 0.995, 1.031]` vs. C# Remake `[0.200, 0.600, 1.151, 1.001, 1.001, 1.001]`.
   - Kinematic offset (consistent `world_scale`): original `[-5.35, -3.55, -4.13, -3.45, -3.56, -2.51]` orig px vs. Remake `[4.88, -2.93, -6.69, -5.27, -5.26, -5.26]` orig px eq (`spawn_long_offset_rmse = 4.571 orig px eq`, `spawn_v_ratio_rmse = 0.267`).

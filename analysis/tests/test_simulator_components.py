@@ -68,7 +68,7 @@ def test_velocity_coupled_xpbd_preserves_semi_implicit_euler_invariant() -> None
 
 
 def test_remake_position_pbd_exhibits_position_velocity_decoupling_on_overlap() -> None:
-    hook = HookConfig(flock_solid_diameter=20.0, flock_push_stiffness=0.5)
+    hook = HookConfig(flock_solid_diameter=20.0, flock_push_stiffness=0.5, flock_velocity_coupling=0.0)
     sim = make_remake_mirror_simulator(flocking=RemakePositionPBDFlocking())
     state = _overlapping_pair_state(hook.step_time)
     prev_pos = {s.ship_id: (s.x, s.y) for s in state.ships}
@@ -79,6 +79,45 @@ def test_remake_position_pbd_exhibits_position_velocity_decoupling_on_overlap() 
         for s in nxt.ships
     ]
     assert max(residuals) > 0.5
+
+
+def test_live_remake_flocking_preserves_forward_dead_reckoning_zero_snap() -> None:
+    """With default FlockVelocityCoupling=1.0, ships never teleport on Project/Flocking ticks."""
+    hook = HookConfig(flock_solid_diameter=20.0, flock_push_stiffness=0.5)
+    sim = make_remake_mirror_simulator()
+    s0 = _overlapping_pair_state(hook.step_time)
+    ctrl = TickControl(aim_target_x=300.0, aim_target_y=0.0)
+
+    s1 = sim.step(s0, ctrl, hook)
+    for a, b in zip(s0.ships, s1.ships):
+        assert b.x == pytest.approx(a.x + a.vx * hook.step_time, abs=1e-5)
+        assert b.y == pytest.approx(a.y + a.vy * hook.step_time, abs=1e-5)
+    assert s1.ships[1].vx > s1.ships[0].vx
+
+    s2 = sim.step(s1, ctrl, hook)
+    for a, b in zip(s1.ships, s2.ships):
+        assert b.x == pytest.approx(a.x + a.vx * hook.step_time, abs=1e-5)
+        assert b.y == pytest.approx(a.y + a.vy * hook.step_time, abs=1e-5)
+    assert (s2.ships[1].x - s2.ships[0].x) > (s1.ships[1].x - s1.ships[0].x)
+
+
+def test_live_remake_flocking_decays_to_zero_when_fleet_drops_to_one_ship() -> None:
+    hook = HookConfig(flock_solid_diameter=20.0, flock_push_stiffness=0.5, flock_velocity_damping=0.3)
+    sim = make_remake_mirror_simulator()
+    s0 = _overlapping_pair_state(hook.step_time)
+    ctrl = TickControl(aim_target_x=300.0, aim_target_y=0.0)
+    s1 = sim.step(s0, ctrl, hook)
+    assert abs(s1.ships[0].flock_vx) > 1e-4
+
+    # Drop to single ship: PendingFlockImpulse must clear and FlockVelocity decay to 0.
+    s1.ships = [s1.ships[0]]
+    cur = s1
+    for _ in range(15):
+        cur = sim.step(cur, ctrl, hook)
+    assert cur.ships[0].flock_vx == 0.0
+    assert cur.ships[0].flock_vy == 0.0
+    assert cur.ships[0].pending_flock_vx == 0.0
+    assert cur.ships[0].pending_flock_vy == 0.0
 
 
 def test_continuous_spring_damper_flocking_separates_and_creates_speed_variance() -> None:
