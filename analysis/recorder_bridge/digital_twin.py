@@ -336,7 +336,8 @@ def build_digital_twin_s1rec(
         bfty = cur["bft"][1] * world_scale
         boost = bool(cur["is_dashing"] and not prv["is_dashing"])
         add_ships = 0
-        if not cur["is_dashing"] and not prv["is_dashing"]:
+        # Only infer births on contiguous single-tick transitions so death+respawn inside a gap cannot over-add.
+        if not cur["is_dashing"] and not prv["is_dashing"] and dk == 1:
             cur_ids = {int(c["id"]) for c in cur["ships"] if not c.get("isSplitting")}
             prv_ids = {int(c["id"]) for c in prv["ships"] if not c.get("isSplitting")}
             add_ships = max(0, len(cur_ids - prv_ids))

@@ -25,11 +25,14 @@ class UnitSpace(str, Enum):
 
 def default_orig_camera_zoom(fleet_size: int) -> float:
     """
-    Bounded sublinear approximation of original Spaceone.io WASM camera zoom curve (`N`-dependent
-    zoom-out): equals 1.0 at N=1, ~0.656 at N=16, ~0.531 at N=64, floored at 0.45.
+    Alive-player camera zoom factor for original Spaceone.io WASM client.
+    Returns constant `1.0` across all fleet sizes: `reference/space1-original/client/wasm-src/GameRendering.cpp`
+    lines 394-395 hardcode `f = 1;` immediately after the legacy Agar.io power-law expression, and
+    `GameRendering.h:71` scales purely by screen resolution (`max(height / 1080.0, width / 1920.0)`).
+    Custom zoom curves (e.g. spectator mode) may still be injected via `CoordinateScaler.orig_zoom_fn`.
     """
-    n = max(1, int(fleet_size))
-    return float(max(0.45, 0.9 ** math.log2(n)))
+    _ = fleet_size
+    return 1.0
 
 
 @dataclass(frozen=True)
