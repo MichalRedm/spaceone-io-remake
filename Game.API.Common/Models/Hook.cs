@@ -159,6 +159,13 @@ namespace Game.API.Common.Models
                     FlockCohesionDistance = 60.0f,
                     FlockCohesionWeight = 0.003f,
                     FlockRelaxationIterations = 2,
+                    FlockVelocityCoupling = 1.0f,
+                    FlockVelocityDamping = 0.30f,
+                    FlockMaxImpulseRatio = 0.40f,
+                    FlockCursorCompactionRadius = 37.5f,
+                    FlockCursorPullStrength = 0.25f,
+                    FlockSteeringFadeRadius = 62.5f,
+                    FlockMaxConvergenceAngle = 0.08f,
                     
                     OutOfBoundsDecayStart = 3000,
                     OutOfBoundsDecayInterval = 2000,
@@ -300,6 +307,20 @@ namespace Game.API.Common.Models
         public float FlockCohesionDistance { get; set; }
         public float FlockCohesionWeight { get; set; }
         public int FlockRelaxationIterations { get; set; }
+        /// <summary>Fraction of PBD relaxation displacement converted into velocity impulse (0 = legacy position-only, 1 = full velocity-coupled).</summary>
+        public float FlockVelocityCoupling { get; set; } = 1.0f;
+        /// <summary>Per-tick exponential retention factor for <c>Ship.FlockVelocity</c> (dimensionless in [0, 0.95]).</summary>
+        public float FlockVelocityDamping { get; set; } = 0.30f;
+        /// <summary>Maximum allowed <c>|Ship.FlockVelocity| / effectiveSpeed</c> ratio for stability.</summary>
+        public float FlockMaxImpulseRatio { get; set; } = 0.40f;
+        /// <summary>Local cursor compaction radius in remake world units (scaled from 60 orig px).</summary>
+        public float FlockCursorCompactionRadius { get; set; } = 37.5f;
+        /// <summary>Maximum per-iteration cursor compaction pull in remake world units (scaled from 0.4 orig px).</summary>
+        public float FlockCursorPullStrength { get; set; } = 0.25f;
+        /// <summary>Distance in remake world units over which steering convergence fades to 0 near cursor (scaled from 100 orig px).</summary>
+        public float FlockSteeringFadeRadius { get; set; } = 62.5f;
+        /// <summary>Maximum angular convergence bias (radians) toward the aim target ray.</summary>
+        public float FlockMaxConvergenceAngle { get; set; } = 0.08f;
 
         public int StepTime { get; set; }
         public float OutOfBoundsDeathLine { get; set; } = 100;

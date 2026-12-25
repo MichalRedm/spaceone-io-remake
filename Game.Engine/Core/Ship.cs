@@ -24,6 +24,17 @@ namespace Game.Engine.Core
         /// </summary>
         public int SpawnTicksRemaining { get; set; }
 
+        /// <summary>
+        /// Persistent velocity offset contributed by velocity-coupled flocking relaxation (remake units/ms).
+        /// Stripped prior to propulsion steering so swarm impulses never trigger TurnRate/SpeedDip chatter.
+        /// </summary>
+        public Vector2 FlockVelocity { get; set; } = Vector2.Zero;
+
+        /// <summary>
+        /// Transient velocity impulse staged by <see cref="Steering.Flocking.Relaxation"/> for the current tick (remake units/ms).
+        /// </summary>
+        public Vector2 PendingFlockImpulse { get; set; } = Vector2.Zero;
+
         public bool Abandoned { get; set; }
         public Fleet AbandonedByFleet { get; set; }
         public long AbandonedTime { get; set; }
@@ -169,11 +180,13 @@ namespace Game.Engine.Core
                 bool isBoosting = Fleet != null && World.Time < Fleet.BoostUntil;
                 float baseCruiseSpeed = ThrustAmount * World.Hook.MaxMomentumCoefficient;
 
-                // Current velocity direction
-                float currentSpeed = Momentum.Length();
+                // Strip previous tick's flocking velocity offset before computing propulsion heading
+                // so swarm impulses never pollute TurnRate or trigger SpeedDip oscillation.
+                Vector2 baseVel = Momentum - FlockVelocity;
+                float currentSpeed = baseVel.Length();
                 float targetAngle = AngleMovement;
                 float currentAngle = currentSpeed > 0.0001f
-                    ? MathF.Atan2(Momentum.Y, Momentum.X)
+                    ? MathF.Atan2(baseVel.Y, baseVel.X)
                     : targetAngle;
 
                 // Wrapped angular steering difference in [-PI, +PI]
@@ -275,10 +288,43 @@ namespace Game.Engine.Core
                 float clampedDelta = Math.Clamp(angleDiff, -maxTurnRate, maxTurnRate);
                 float newAngle = currentAngle + clampedDelta;
 
-                Momentum = new Vector2(
+                Vector2 baseMomentum = new Vector2(
                     effectiveSpeed * MathF.Cos(newAngle),
                     effectiveSpeed * MathF.Sin(newAngle)
                 );
+
+                float velCoupling = Math.Clamp(World.Hook.FlockVelocityCoupling, 0f, 1f);
+                if (velCoupling > 0.0001f)
+                {
+                    float damping = Math.Clamp(World.Hook.FlockVelocityDamping, 0f, 0.95f);
+                    float maxRatio = Math.Max(0f, World.Hook.FlockMaxImpulseRatio);
+                    Vector2 nextFlock = FlockVelocity * damping + PendingFlockImpulse;
+                    if (float.IsNaN(nextFlock.X) || float.IsNaN(nextFlock.Y) || float.IsInfinity(nextFlock.X) || float.IsInfinity(nextFlock.Y))
+                        nextFlock = Vector2.Zero;
+
+                    float maxFlockSpeed = effectiveSpeed * maxRatio;
+                    if (maxFlockSpeed <= 1e-6f)
+                    {
+                        nextFlock = Vector2.Zero;
+                    }
+                    else if (nextFlock.LengthSquared() > maxFlockSpeed * maxFlockSpeed)
+                    {
+                        nextFlock *= maxFlockSpeed / nextFlock.Length();
+                    }
+
+                    if (nextFlock.LengthSquared() < 1e-12f)
+                        nextFlock = Vector2.Zero;
+
+                    FlockVelocity = nextFlock;
+                    PendingFlockImpulse = Vector2.Zero;
+                    Momentum = baseMomentum + FlockVelocity;
+                }
+                else
+                {
+                    FlockVelocity = Vector2.Zero;
+                    PendingFlockImpulse = Vector2.Zero;
+                    Momentum = baseMomentum;
+                }
             }
             else
             {

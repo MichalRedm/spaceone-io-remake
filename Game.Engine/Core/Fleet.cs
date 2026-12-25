@@ -305,6 +305,8 @@ namespace Game.Engine.Core
             ship.Group = null;
             ship.ThrustAmount = 0;
             ship.Mode = 0;
+            ship.FlockVelocity = Vector2.Zero;
+            ship.PendingFlockImpulse = Vector2.Zero;
             ship.AbandonedByFleet = this;
             ship.AbandonedTime = World.Time;
 
@@ -378,9 +380,10 @@ namespace Game.Engine.Core
             }
 
             // Bounded geometric steering: ships bias their heading towards the mouse cursor.
-            // We smoothly fade this convergence to 0 when near the mouse to prevent jittering 
+            // We smoothly fade this convergence to 0 when near the mouse to prevent jittering
             // and to prevent small fleets from collapsing into a single-file line.
-            float maxConvergenceAngle = 0.08f;
+            float maxConvergenceAngle = World.Hook.FlockMaxConvergenceAngle;
+            float fadeRadius = World.Hook.FlockSteeringFadeRadius;
             Vector2 mousePos = FleetCenter + AimTarget;
 
             foreach (var ship in Ships)
@@ -400,9 +403,12 @@ namespace Game.Engine.Core
                     if (angleDiff < 0) angleDiff += MathF.PI * 2f;
                     angleDiff -= MathF.PI;
 
-                    // Fade convergence to 0 near the cursor
+                    // Fade convergence to 0 near the cursor using scaled remake units
                     float distToMouse = toMouse.Length();
-                    float dynamicMaxAngle = maxConvergenceAngle * Math.Clamp(distToMouse / 100.0f, 0.0f, 1.0f);
+                    float fadeFactor = fadeRadius > 0.001f
+                        ? Math.Clamp(distToMouse / fadeRadius, 0.0f, 1.0f)
+                        : 1.0f;
+                    float dynamicMaxAngle = maxConvergenceAngle * fadeFactor;
 
                     float clampedDiff = Math.Clamp(angleDiff, -dynamicMaxAngle, dynamicMaxAngle);
                     ship.AngleMovement = angle + clampedDiff;
