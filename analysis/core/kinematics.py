@@ -1,10 +1,20 @@
 """
-Kinematics & Discrete Physics Utilities for Spaceone.io Analysis.
-Implements C# server step emulation, trajectory loss formulations, and finite difference profilers.
+Kinematics & Trajectory Utilities for Spaceone.io Analysis.
+Legacy linear-drag step is deprecated in favor of `analysis.simulator` and `analysis.bridge`.
 """
 
-from typing import Tuple, Optional
+from __future__ import annotations
+
+import math
+import warnings
+from typing import Optional, Tuple
+
 import numpy as np
+
+
+def wrap_angle(angle: float) -> float:
+    """Wraps an angle in radians into `[-pi, pi]`."""
+    return (angle + math.pi) % (2.0 * math.pi) - math.pi
 
 
 def simulate_discrete_step(
@@ -15,10 +25,14 @@ def simulate_discrete_step(
     dt_ms: float = 40.0,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Exact discrete simulation step from Game.Engine/Core/Ship.cs:
-    v_{t+1} = (v_t + thrust) * drag
-    p_{t+1} = p_t + v_{t+1} * dt
+    DEPRECATED: Legacy Daud.io linear-drag step.
+    Use `analysis.simulator.make_remake_mirror_simulator()` or `analysis.bridge.CSharpPhysicsBridge`.
     """
+    warnings.warn(
+        "simulate_discrete_step models obsolete Daud.io linear drag; use analysis.simulator or analysis.bridge.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     new_vel = (vel + thrust) * drag
     new_pos = pos + new_vel * dt_ms
     return new_pos, new_vel
@@ -29,9 +43,7 @@ def compute_trajectory_loss(
     true_positions: np.ndarray,
     weights: Optional[np.ndarray] = None,
 ) -> float:
-    """
-    Mean Squared Error across trajectory positions.
-    """
+    """Mean Squared Error across trajectory positions."""
     diffs = sim_positions - true_positions
     squared_errors = np.sum(diffs**2, axis=-1)
     if weights is not None:
@@ -40,9 +52,8 @@ def compute_trajectory_loss(
 
 
 def compute_trajectory_rmse(
-    sim_positions: np.ndarray, true_positions: np.ndarray
+    sim_positions: np.ndarray,
+    true_positions: np.ndarray,
 ) -> float:
-    """
-    Root Mean Squared Error (RMSE) in world units.
-    """
+    """Root Mean Squared Error (RMSE) in caller's unit space."""
     return float(np.sqrt(compute_trajectory_loss(sim_positions, true_positions)))
