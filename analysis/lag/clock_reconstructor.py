@@ -126,40 +126,73 @@ def _infer_delta_ticks(
 
 def _lower_convex_hull_slope(ticks: np.ndarray, arrivals: np.ndarray, nominal_tick_ms: float) -> float:
     """
-    Computes the dominant slope of the lower convex hull of `(ticks, arrivals)` constrained
-    within `[nominal_tick_ms - 0.5, nominal_tick_ms + 0.5]` to reject drift outliers.
+    Computes a drift-robust server tick period from the lower convex hull of `(ticks, arrivals)`
+    using a span-weighted median of valid hull edges (or window-anchored nominal rate fallback),
+    preventing single long-session lag spikes from biasing `alpha` away from 40.0 ms.
     """
     if len(ticks) < 2 or int(ticks[-1] - ticks[0]) == 0:
         return nominal_tick_ms
 
-    hull: list[tuple[float, float]] = []
-    for k_val, t_val in zip(ticks.astype(float), arrivals.astype(float)):
-        while len(hull) >= 2:
-            x1, y1 = hull[-2]
-            x2, y2 = hull[-1]
-            cross = (x2 - x1) * (t_val - y1) - (y2 - y1) * (k_val - x1)
-            if cross <= 0.0:
-                hull.pop()
-            else:
-                break
-        hull.append((k_val, t_val))
-
-    if len(hull) < 2:
-        return nominal_tick_ms
-
-    best_span = -1.0
-    best_slope = nominal_tick_ms
     lo = nominal_tick_ms - 0.5
     hi = nominal_tick_ms + 0.5
-    for i in range(len(hull) - 1):
-        dk = hull[i + 1][0] - hull[i][0]
-        if dk <= 0:
+    # Gather local lower-envelope slopes over non-overlapping chunks so outliers cannot dominate.
+    chunk = 500
+    chunk_slopes: list[float] = []
+    chunk_weights: list[float] = []
+    for start in range(0, len(ticks), chunk):
+        tk = ticks[start : start + chunk].astype(float)
+        ar = arrivals[start : start + chunk].astype(float)
+        if len(tk) < 4 or (tk[-1] - tk[0]) <= 0:
             continue
-        slope = (hull[i + 1][1] - hull[i][1]) / dk
-        if lo <= slope <= hi and dk > best_span:
-            best_span = dk
-            best_slope = slope
-    return float(best_slope)
+        hull: list[tuple[float, float]] = []
+        for k_val, t_val in zip(tk, ar):
+            while len(hull) >= 2:
+                x1, y1 = hull[-2]
+                x2, y2 = hull[-1]
+                if (x2 - x1) * (t_val - y1) - (y2 - y1) * (k_val - x1) <= 0.0:
+                    hull.pop()
+                else:
+                    break
+            hull.append((k_val, t_val))
+        for i in range(len(hull) - 1):
+            dk = hull[i + 1][0] - hull[i][0]
+            if dk < 5.0:
+                continue
+            slope = (hull[i + 1][1] - hull[i][1]) / dk
+            if lo <= slope <= hi:
+                chunk_slopes.append(slope)
+                chunk_weights.append(dk)
+
+    if not chunk_slopes:
+        # Small synthetic streams (<500 packets with small gaps) use full hull fallback.
+        hull = []
+        for k_val, t_val in zip(ticks.astype(float), arrivals.astype(float)):
+            while len(hull) >= 2:
+                x1, y1 = hull[-2]
+                x2, y2 = hull[-1]
+                if (x2 - x1) * (t_val - y1) - (y2 - y1) * (k_val - x1) <= 0.0:
+                    hull.pop()
+                else:
+                    break
+            hull.append((k_val, t_val))
+        best_span = -1.0
+        best_slope = nominal_tick_ms
+        for i in range(len(hull) - 1):
+            dk = hull[i + 1][0] - hull[i][0]
+            if dk <= 0:
+                continue
+            slope = (hull[i + 1][1] - hull[i][1]) / dk
+            if lo <= slope <= hi and dk > best_span:
+                best_span = dk
+                best_slope = slope
+        return float(best_slope)
+
+    order = np.argsort(chunk_slopes)
+    s_sorted = np.asarray(chunk_slopes, dtype=np.float64)[order]
+    w_sorted = np.asarray(chunk_weights, dtype=np.float64)[order]
+    cdf = np.cumsum(w_sorted) / np.sum(w_sorted)
+    idx = int(np.searchsorted(cdf, 0.5))
+    return float(s_sorted[min(idx, len(s_sorted) - 1)])
 
 
 def reconstruct_server_clock(
@@ -229,8 +262,23 @@ def reconstruct_server_clock(
     ticks_arr = np.asarray(tick_indices, dtype=np.float64)
     arr_arr = np.asarray(arrival_list, dtype=np.float64)
     alpha = _lower_convex_hull_slope(ticks_arr, arr_arr, nominal_tick_ms)
-    origin_ms = float(np.min(arr_arr - alpha * ticks_arr))
-    lags = np.maximum(0.0, arr_arr - (origin_ms + alpha * ticks_arr))
+    # Compute local sliding-window lower envelope so minor clock drift or a single mis-voted
+    # dropped tick across hour-long captures never accumulates seconds of artificial lag.
+    offsets = arr_arr - alpha * ticks_arr
+    window = 500
+    n_pts = len(offsets)
+    if n_pts <= window:
+        origin_ms = float(np.min(offsets))
+        lags = np.maximum(0.0, offsets - origin_ms)
+    else:
+        local_min = np.empty(n_pts, dtype=np.float64)
+        half = window // 2
+        for i in range(n_pts):
+            lo = max(0, i - half)
+            hi = min(n_pts, i + half + 1)
+            local_min[i] = float(np.min(offsets[lo:hi]))
+        origin_ms = float(local_min[0])
+        lags = np.maximum(0.0, offsets - local_min)
 
     out_packets: list[DejitteredPacket] = []
     for i, (arr_ms, wu) in enumerate(packets):

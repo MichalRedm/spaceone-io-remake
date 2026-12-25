@@ -116,3 +116,14 @@ def test_reconstruct_clock_handles_bullet_life_countdown_and_empty_input() -> No
     assert [p.tick_index for p in session.packets] == [0, 1, 3]
     assert session.packets[2].delta_ticks == 2
     assert session.packets[2].is_dropped_tick_gap is True
+
+
+def test_reconstruct_clock_resists_long_session_clock_drift() -> None:
+    """Over 1200 packets with 0.25 ms/tick drift, sliding lower envelope keeps lag bounded."""
+    packets = []
+    for k in range(1200):
+        arr_ms = int(round(1000.0 + k * 40.25 + (12.0 if k % 50 == 10 else 0.0)))
+        packets.append((arr_ms, _make_wu(k * 20.0, k % 30, k * 10.0, 10.0, 200, 0)))
+    session = reconstruct_server_clock(packets, nominal_tick_ms=40.0)
+    assert session.lag_p95_ms < 40.0
+    assert session.lag_max_ms < 60.0
