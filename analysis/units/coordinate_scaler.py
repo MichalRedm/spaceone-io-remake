@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import math
 from typing import Any, Callable, Mapping
 
 
@@ -24,11 +25,11 @@ class UnitSpace(str, Enum):
 
 def default_orig_camera_zoom(fleet_size: int) -> float:
     """
-    Original Spaceone.io WASM camera zoom curve from Func 529 (`Math.pow(0.9, ...)`).
-    Equals 1.0 at N=1 and zooms out (smaller scale factor) as fleet size grows.
+    Bounded sublinear approximation of original Spaceone.io WASM camera zoom curve (`N`-dependent
+    zoom-out): equals 1.0 at N=1, ~0.656 at N=16, ~0.531 at N=64, floored at 0.45.
     """
     n = max(1, int(fleet_size))
-    return float(0.9 ** (n - 1))
+    return float(max(0.45, 0.9 ** math.log2(n)))
 
 
 @dataclass(frozen=True)

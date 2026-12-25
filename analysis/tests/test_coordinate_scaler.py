@@ -46,6 +46,7 @@ def test_mvw_and_orig_camera_zoom_decrease_with_fleet_size() -> None:
     scaler = CoordinateScaler()
     assert scaler.orig_camera_zoom(1) == pytest.approx(1.0)
     assert scaler.orig_camera_zoom(10) < scaler.orig_camera_zoom(1)
+    assert 0.45 <= scaler.orig_camera_zoom(60) < 1.0
     assert scaler.remake_camera_zoom(10) == pytest.approx(1.0)
     assert scaler.to_mvw(1920.0, UnitSpace.ORIGINAL_PX, fleet_size=1) == pytest.approx(1000.0)
     assert scaler.to_mvw(1000.0, UnitSpace.REMAKE_UNITS, fleet_size=1) == pytest.approx(1000.0)
