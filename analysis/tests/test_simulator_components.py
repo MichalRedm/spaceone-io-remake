@@ -95,3 +95,58 @@ def test_continuous_spring_damper_flocking_separates_and_creates_speed_variance(
     assert d1 > d0
     speeds = [np.hypot(s.vx, s.vy) for s in nxt.ships]
     assert abs(speeds[1] - speeds[0]) > 1e-4
+
+
+@pytest.mark.parametrize(
+    "flocking_factory",
+    [
+        lambda: VelocityCoupledXPBDFlocking(beta=1.0),
+        lambda: ContinuousSpringDamperFlocking(k_repulse=0.0025, c_damp=0.15),
+    ],
+)
+def test_head_on_longitudinal_overlap_preserves_flocking_impulses_and_euler(flocking_factory) -> None:
+    """Zero Y offset guarantees separation/speed diff comes purely from velocity-coupled flocking, not speed_dip."""
+    hook = HookConfig(flock_solid_diameter=22.0, flock_push_stiffness=0.5)
+    v = 8.4 / hook.step_time
+    state = FleetState(
+        time_ms=1000,
+        fleet_angle=0.0,
+        fleet_turn_sign=1.0,
+        ships=[
+            ShipState(
+                ship_id=1,
+                x=0.0,
+                y=0.0,
+                orig_x=0.0,
+                orig_y=0.0,
+                vx=v,
+                vy=0.0,
+                angle=0.0,
+                angle_movement=0.0,
+                def_time_ms=1000,
+            ),
+            ShipState(
+                ship_id=2,
+                x=6.0,
+                y=0.0,
+                orig_x=6.0,
+                orig_y=0.0,
+                vx=v,
+                vy=0.0,
+                angle=0.0,
+                angle_movement=0.0,
+                def_time_ms=1000,
+            ),
+        ],
+    )
+    prev_pos = {s.ship_id: (s.x, s.y) for s in state.ships}
+    sim = make_remake_mirror_simulator(flocking=flocking_factory())
+    nxt = sim.step(state, TickControl(aim_target_x=300.0, aim_target_y=0.0), hook)
+
+    s0, s1 = sorted(nxt.ships, key=lambda s: s.ship_id)
+    assert (s1.x - s0.x) > 6.0
+    assert s1.vx > s0.vx
+    for s in (s0, s1):
+        px, py = prev_pos[s.ship_id]
+        assert (s.x - px) == pytest.approx(s.vx * hook.step_time, abs=1e-4)
+        assert (s.y - py) == pytest.approx(s.vy * hook.step_time, abs=1e-4)

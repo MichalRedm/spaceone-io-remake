@@ -35,11 +35,37 @@ def test_velocity_scale_from_hook_matches_converter_invariant() -> None:
         }
     )
     assert scaler.orig_to_remake_velocity_scale() == pytest.approx(0.624, rel=1e-9)
-    # 13.60 orig px/tick * 0.624 = 8.4864 remake units/tick
-    v_remake = scaler.convert_velocity_per_tick(
+    # 13.60 orig px/tick * 0.624 = 8.4864 remake units/tick via explicit engine converter API
+    v_remake = scaler.convert_engine_speed_per_tick(
         13.60, UnitSpace.ORIGINAL_PX, UnitSpace.REMAKE_UNITS
     )
     assert v_remake == pytest.approx(8.4864, rel=1e-6)
+    v_back = scaler.convert_engine_speed_per_tick(
+        v_remake, UnitSpace.REMAKE_UNITS, UnitSpace.ORIGINAL_PX
+    )
+    assert v_back == pytest.approx(13.60, rel=1e-9)
+    with pytest.raises(ValueError):
+        scaler.convert_engine_speed_per_tick(
+            13.60, UnitSpace.ORIGINAL_PX, UnitSpace.VIEWPORT_NORM
+        )
+
+
+def test_velocity_per_tick_transitivity_across_fleet_sizes() -> None:
+    scaler = CoordinateScaler()
+    for n in (1, 16, 60):
+        val = 13.60
+        direct = scaler.convert_velocity_per_tick(
+            val, UnitSpace.ORIGINAL_PX, UnitSpace.REMAKE_UNITS, fleet_size=n
+        )
+        via_vp = scaler.convert_velocity_per_tick(
+            scaler.convert_velocity_per_tick(
+                val, UnitSpace.ORIGINAL_PX, UnitSpace.VIEWPORT_NORM, fleet_size=n
+            ),
+            UnitSpace.VIEWPORT_NORM,
+            UnitSpace.REMAKE_UNITS,
+            fleet_size=n,
+        )
+        assert direct == pytest.approx(via_vp, abs=1e-9)
 
 
 def test_mvw_and_orig_camera_zoom_decrease_with_fleet_size() -> None:

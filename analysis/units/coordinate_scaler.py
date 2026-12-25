@@ -119,9 +119,22 @@ class CoordinateScaler:
         fleet_size: int = 1,
     ) -> float:
         """
-        Converts ship velocity per tick across spaces.
-        Uses Hook converter ratios between `ORIGINAL_PX` and `REMAKE_UNITS` (which differs from
-        pure viewport ratio after the 1.2x converter rescaling in `Hook.cs`).
+        Converts velocity per tick transitively via visible viewport width so
+        `ORIGINAL_PX -> VIEWPORT_NORM -> REMAKE_UNITS` matches `ORIGINAL_PX -> REMAKE_UNITS`.
+        """
+        return self.convert_length(value, src, dst, fleet_size=fleet_size)
+
+    def convert_engine_speed_per_tick(
+        self,
+        value: float,
+        src: UnitSpace,
+        dst: UnitSpace,
+    ) -> float:
+        """
+        Converts ship velocity per tick using the authoritative `Hook` converter ratio
+        (`BaseThrustConverter * MaxMomentumCoefficient * StepTime`, 0.624 at defaults).
+        Kept separate from viewport-normalized `convert_velocity_per_tick` to prevent silent
+        spatial-vs-velocity scale mixing.
         """
         if src == dst:
             return float(value)
@@ -130,7 +143,9 @@ class CoordinateScaler:
             return float(value) * v_scale
         if src == UnitSpace.REMAKE_UNITS and dst == UnitSpace.ORIGINAL_PX:
             return float(value) / v_scale
-        return self.convert_length(value, src, dst, fleet_size=fleet_size)
+        raise ValueError(
+            f"Engine converter speed scaling is only defined between ORIGINAL_PX and REMAKE_UNITS, got {src} -> {dst}."
+        )
 
     def to_mvw(self, value: float, space: UnitSpace, fleet_size: int = 1) -> float:
         """Converts a spatial measurement into milliviewport-widths (1/1000 of visible viewport width)."""

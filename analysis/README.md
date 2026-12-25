@@ -117,35 +117,31 @@ Extracted from over **3.8M ship frames**, **413k food orbs**, and **112k laser s
    - Adjusting converters without accounting for camera FOV distorted visual speed across screen pixels.
    - Bullets (which set velocity directly) became disconnected from ship momentum, causing boosted ships to outrun their own fire or triggering premature mid-air explosion animations.
 
-2. **The Movement Physics Might Not Be Pure Drag**:
-   Original Spaceone was built in Rust/C++ compiled to WebAssembly. The actual server movement model may be a direct step-integrated velocity with turning rate limits or constant-speed kinematics, rather than continuous exponential drag damping.
+2. **Verified Discrete Fixed-Timestep Kinematics (Not Pure Drag)**:
+   Original Spaceone was built in Rust/C++ compiled to WebAssembly at a fixed 25 Hz (`40 ms`) tick. Empirical analysis confirmed that ship movement uses heading-oriented kinematic velocity with bounded turn rates and speed-dip rather than pure exponential drag damping.
 
 ---
 
-## 🎯 Step-by-Step Reverse Engineering Roadmap
+## 🎯 Reverse-Engineering Roadmap & Current Status
 
-To systematically build an authentic remake without compounding errors, future physics work will proceed in strict isolated stages:
+Physics reconstruction progresses in strict isolated stages using the Hybrid Dual-Engine framework (`Game.Engine --physics-sim` + composable Python `analysis/` spine + Digital Twin `.s1rec` / MP4 comparison):
 
 ```
 [ Phase 1: Absolute Invariants ] ➔ [ Phase 2: Core Movement Model ] ➔ [ Phase 3: Fleet & Follower Dynamics ] ➔ [ Phase 4: Viewport & Pacing ]
 ```
 
-### Phase 1: Absolute Invariants (Easiest, Absolute Units)
-- **Bullet Lifespan & Range**: [DONE] Calibrated to discrete empirical table `Hook.BulletLifeTable[N]` ($1560\text{ ms} - 3040\text{ ms}$) verified across 27,127 full shots (`analysis/datasets/bullet_lifetime_experiment_results.json`).
-- **Cooldown Times**: [DONE] Calibrated to exact discrete formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor\text{ ticks}$ ($\tau = K(N) \cdot 40\text{ ms}$) verified across 4,467 cooldown events (`analysis/datasets/shot_cooldown_experiment_results.json`).
-- **Tick Frequency**: Fixed 25Hz ($40\text{ ms}$) protocol synchronization.
+### Phase 1: Absolute Invariants (Easiest, Absolute Units) — DONE
+- **Bullet Lifespan & Range**: Calibrated to discrete empirical table `Hook.BulletLifeTable[N]` ($1560\text{ ms} - 3040\text{ ms}$) verified across 27,127 full shots (`analysis/datasets/bullet_lifetime_experiment_results.json`).
+- **Cooldown Times**: Calibrated to exact discrete formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor\text{ ticks}$ ($\tau = K(N) \cdot 40\text{ ms}$) verified across 4,467 cooldown events (`analysis/datasets/shot_cooldown_experiment_results.json`).
+- **Tick Frequency**: Fixed 25 Hz ($40\text{ ms}$) protocol synchronization.
 
-### Phase 2: Reverse-Engineering the Core Movement Model
-- Isolate single-ship ($N=1$) straight flight and turn trajectories from playback recordings.
-- Test candidate motion models against empirical trajectories:
-  - Model A: Discrete drag damping ($\vec{v}_{t+1} = (\vec{v}_t + \vec{a}) \cdot d$).
-  - Model B: Heading-oriented kinematic velocity ($\vec{v} = v_{\text{target}}(\cos\theta, \sin\theta)$ with max angular speed $\omega$).
-  - Model C: Acceleration-clamped momentum.
-- Select the model with minimum trajectory RMSE before touching any multi-ship parameters.
+### Phase 2: Core Movement Model (Model B) — IMPLEMENTED & PARITY-VERIFIED
+- Single-ship ($N=1$) straight cruise, turn, speed-dip, and 3-phase boost physics are implemented in `Game.Engine` and mirrored in `analysis/simulator/` with `< 1e-3` C# ↔ Python golden-trace parity across 6 canonical scenarios.
+- `compare_trajectories.py` and `model_tuner.py` drive rollouts from server-latched `bft` inputs (with optional `--input-mode dbf` comparison).
 
-### Phase 3: Fleet Swarm & Follower Dynamics
-- Extract follower ship offsets relative to the leader during steady cruise, acceleration, and sharp turns.
-- Calibrate separation distance, cohesion springs, and trailing alignment independently from single-ship kinematics.
+### Phase 3: Fleet Swarm & Follower Dynamics — ACTIVE
+- De-jittered clock reconstruction (`analysis/lag/`), regime slicing (`analysis/telemetry/`), layered game-feel scorecards (`analysis/metrics/`), Katz/Lukeman anisotropic force maps + WSINDy identification (`analysis/identification/`), and Digital Twin side-by-side MP4 comparison (`analysis/recorder_bridge/`) are in place.
+- Live gameplay tuning (velocity-coupled flocking, scaling `60px`/`100px` radii into remake units, and original `zoom(N)`) is queued for a dedicated follow-up `tune/...` PR backed by this framework.
 
-### Phase 4: Viewport, Camera & Visual Pacing
-- Harmonize client camera FOV, rendering scale, and sprite proportions only after the underlying movement and swarm mechanics are verified.
+### Phase 4: Viewport, Camera & Visual Pacing — QUEUED
+- Harmonize client camera FOV (`zoom(N)`), rendering scale, and sprite proportions once the flocking physics follow-up lands.

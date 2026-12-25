@@ -112,16 +112,21 @@ class WSINDyFlockingIdentifier:
             t_len, n_ships, _ = pos.shape
             v_cruise = float(sl.get("v_cruise", np.median(np.hypot(vel[..., 0], vel[..., 1]))))
 
-            # Precompute per-tick basis features and 1-tick dv
+            # Precompute per-tick basis features and 1-tick dv.
+            # Per protocol semantics, packet k's `bft` is the server-latched input that drove
+            # transition (k-1) -> k, so `dv_all[t] = vel[t+1] - vel[t]` pairs with `bft[t+1]`.
             dv_all = vel[1:] - vel[:-1]
             feat_all = np.stack(
-                [_compute_ship_features(pos[t], vel[t], bft[t], v_cruise) for t in range(t_len - 1)],
+                [_compute_ship_features(pos[t], vel[t], bft[t + 1], v_cruise) for t in range(t_len - 1)],
                 axis=0,
             )  # shape (T-1, N, 2, K)
 
             dtks = sl.get("delta_ticks")
+            zoh = sl.get("is_bft_zoh_repeat")
             for t0 in range(0, (t_len - 1) - w + 1):
                 if dtks is not None and any(int(dtks[t0 + m + 1]) != 1 for m in range(w)):
+                    continue
+                if zoh is not None and any(bool(zoh[t0 + m + 1]) for m in range(w)):
                     continue
                 dv_win = np.tensordot(phi, dv_all[t0 : t0 + w], axes=([0], [0]))  # (N, 2)
                 th_win = np.tensordot(phi, feat_all[t0 : t0 + w], axes=([0], [0]))  # (N, 2, K)

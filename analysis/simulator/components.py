@@ -491,8 +491,6 @@ class ContinuousSpringDamperFlocking:
         for i in range(n):
             ships[i].vx += dvx[i]
             ships[i].vy += dvy[i]
-            ships[i].x += dvx[i] * dt
-            ships[i].y += dvy[i] * dt
             ships[i].is_dirty = True
 
 

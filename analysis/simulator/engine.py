@@ -78,18 +78,40 @@ class FleetSimulator:
             nxt.fleet_mom_x = 0.0
             nxt.fleet_mom_y = 0.0
 
-        self.flocking.apply(nxt, ctrl, hook)
-        self.steering.apply(nxt, ctrl, hook, is_boosting)
+        if not self.post_project_velocity_coupled:
+            # Exact Game.Engine order: Flocking.Relaxation -> Steering -> Propulsion
+            self.flocking.apply(nxt, ctrl, hook)
+            self.steering.apply(nxt, ctrl, hook, is_boosting)
 
-        # 3. Ship.Think() re-evaluates `World.Time < Fleet.BoostUntil`, which is TRUE immediately
-        # on the boost activation tick (unlike Fleet.Think()'s pre-trigger local `isBoosting`).
-        ship_is_boosting = nxt.time_ms < nxt.boost_until
-        self.propulsion.apply(nxt, hook, ship_is_boosting)
-        self.boost_split.step_abandoned(nxt, hook)
+            # 3. Ship.Think() re-evaluates `World.Time < Fleet.BoostUntil`, which is TRUE immediately
+            # on the boost activation tick (unlike Fleet.Think()'s pre-trigger local `isBoosting`).
+            ship_is_boosting = nxt.time_ms < nxt.boost_until
+            self.propulsion.apply(nxt, hook, ship_is_boosting)
+            self.boost_split.step_abandoned(nxt, hook)
+        else:
+            # Velocity-coupled experimental models: compute base propulsion first, then apply
+            # swarm velocity impulses so repulsion/damping/cohesion are NOT overwritten by propulsion,
+            # and perform a single semi-implicit Euler integration `x = pre + v * dt`.
+            self.steering.apply(nxt, ctrl, hook, is_boosting)
+            ship_is_boosting = nxt.time_ms < nxt.boost_until
+            self.propulsion.apply(nxt, hook, ship_is_boosting)
+            self.boost_split.step_abandoned(nxt, hook)
 
-        # Optional semi-implicit Euler re-integration for velocity-coupled experimental models
-        if self.post_project_velocity_coupled:
             dt_f = float(step_ms)
+            for s in nxt.ships:
+                px, py = pre_proj_pos.get(s.ship_id, (s.x, s.y))
+                s.x = px + s.vx * dt_f
+                s.y = py + s.vy * dt_f
+
+            if nxt.ships:
+                n = len(nxt.ships)
+                nxt.fleet_center_x = sum(s.x for s in nxt.ships) / n
+                nxt.fleet_center_y = sum(s.y for s in nxt.ships) / n
+                nxt.fleet_mom_x = sum(s.vx for s in nxt.ships) / n
+                nxt.fleet_mom_y = sum(s.vy for s in nxt.ships) / n
+
+            self.flocking.apply(nxt, ctrl, hook)
+
             for s in nxt.ships:
                 px, py = pre_proj_pos.get(s.ship_id, (s.x, s.y))
                 s.x = px + s.vx * dt_f

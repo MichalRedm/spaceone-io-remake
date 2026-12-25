@@ -15,6 +15,7 @@ from analysis.metrics.scorecard import (
     compute_rendered_60fps_rmse_mvw,
     compute_swarm_structure_metrics,
     evaluate_scorecard,
+    evaluate_scorecard_variable_n,
 )
 
 
@@ -116,11 +117,13 @@ def test_wsindy_recovers_synthetic_spring_damper_under_int32_truncation() -> Non
         vel[t + 1] = v + dv
         pos[t + 1] = p + vel[t + 1]
 
-    # Apply realistic original 0x10 wire int32 truncation
+    # Apply realistic original 0x10 wire int32 truncation.
+    # Protocol semantics: packet k's `bft` drove transition (k-1) -> k, so shift by 1 tick.
     pos_q = np.trunc(pos)
     vel_q = np.trunc(vel)
-    angs = 0.6 * np.sin(np.arange(n_steps) * 0.12)
-    bft = np.stack([300.0 * np.cos(angs), 300.0 * np.sin(angs)], axis=1)
+    angs_shifted = np.zeros(n_steps, dtype=np.float64)
+    angs_shifted[1:] = 0.6 * np.sin(np.arange(n_steps - 1) * 0.12)
+    bft = np.stack([300.0 * np.cos(angs_shifted), 300.0 * np.sin(angs_shifted)], axis=1)
 
     identifier = WSINDyFlockingIdentifier(window_len=11, threshold=0.05)
     res = identifier.fit(
@@ -135,6 +138,69 @@ def test_wsindy_recovers_synthetic_spring_damper_under_int32_truncation() -> Non
     )
     assert res["r2"] > 0.85
     assert res["active_terms"] == ["target_vel_relax", "repulse_lin_30", "vel_align_45"]
+
+    # Verify ZOH repeat masking excludes flagged windows while retaining recovery on clean ticks.
+    zoh = np.zeros(n_steps, dtype=bool)
+    zoh[20:30] = True
+    res_zoh = identifier.fit(
+        [
+            {
+                "positions": pos_q,
+                "velocities": vel_q,
+                "bft": bft,
+                "v_cruise": v_cruise,
+                "is_bft_zoh_repeat": zoh,
+            }
+        ]
+    )
+    assert 0 < res_zoh["samples"] < res["samples"]
+    assert res_zoh["r2"] > 0.85
+    assert res_zoh["active_terms"] == ["target_vel_relax", "repulse_lin_30", "vel_align_45"]
+
+
+def test_scorecard_separates_open_loop_vel_from_one_step_innovations() -> None:
+    orig_p = np.stack([_hex_ring_positions(28.0) + np.array([t * 10.0, 0.0]) for t in range(15)], axis=0)
+    orig_v = np.broadcast_to(np.array([10.0, 0.0]), orig_p.shape).copy()
+    sim_p = orig_p + 1.5
+    sim_v = orig_v + 0.5
+
+    sc_open = evaluate_scorecard(orig_p, orig_v, sim_p, sim_v)
+    assert sc_open["valid"] is True
+    assert math.isnan(sc_open["innovations"]["vel_1step_rmse"])
+    assert math.isnan(sc_open["innovations"]["innovation_aic"])
+    assert math.isnan(sc_open["innovations"]["innovation_bic"])
+    assert math.isfinite(sc_open["rollout"]["vel_rmse_open_loop"])
+    assert sc_open["rollout"]["vel_rmse_open_loop"] > 0.4
+
+    innov = np.tile(np.array([0.1, -0.05]), (15, 1))
+    sc_tf = evaluate_scorecard(orig_p, orig_v, sim_p, sim_v, one_step_vel_innovations=innov, k_params=2)
+    assert math.isfinite(sc_tf["innovations"]["vel_1step_rmse"])
+    assert math.isfinite(sc_tf["innovations"]["innovation_aic"])
+    assert math.isfinite(sc_tf["innovations"]["innovation_bic"])
+
+
+def test_scorecard_variable_n_handles_changing_fleet_sizes() -> None:
+    counts = [3, 6, 4, 2]
+    orig_p = [_hex_ring_positions(25.0, n=n) for n in counts]
+    orig_v = [np.tile(np.array([10.0, 0.0]), (n, 1)) for n in counts]
+    sim_p = [_hex_ring_positions(24.0, n=n) + np.array([1.0, 0.0]) for n in counts]
+    sim_v = [np.tile(np.array([9.5, 0.2]), (n, 1)) for n in counts]
+
+    sc = evaluate_scorecard_variable_n(orig_p, orig_v, sim_p, sim_v)
+    assert sc["valid"] is True
+    assert sc["frames"] == 4
+    assert math.isfinite(sc["structure"]["rdf_wasserstein"])
+    assert math.isnan(sc["innovations"]["vel_1step_rmse"])
+
+    # Empty frames should be safely filtered out instead of crashing with NaN means.
+    sc_empty = evaluate_scorecard_variable_n(
+        orig_p + [np.zeros((0, 2))],
+        orig_v + [np.zeros((0, 2))],
+        sim_p + [np.zeros((0, 2))],
+        sim_v + [np.zeros((0, 2))],
+    )
+    assert sc_empty["valid"] is True
+    assert sc_empty["frames"] == 4
 
 
 def test_rendered_60fps_rmse_mvw_detects_lag_offset() -> None:

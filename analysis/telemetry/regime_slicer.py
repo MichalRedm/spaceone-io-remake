@@ -177,10 +177,10 @@ def extract_regime_slices(
                         if len(out["boost_split"]) >= max_per_regime:
                             break
 
-        # 3. Clean newborn ship spawn shootback births (k = -3 .. +10 around birth)
+        # 3. Clean newborn ship spawn shootback births (k = -3 .. +15 around birth)
         if "spawn_shootback_births" in wanted and len(out["spawn_shootback_births"]) < max_per_regime:
-            for k in range(3, len(frames) - 8):
-                window = frames[k - 3 : k + 8]
+            for k in range(3, len(frames) - 15):
+                window = frames[k - 3 : k + 16]
                 if any(fr["is_dashing"] for fr in window):
                     continue
                 if any(window[m]["tick_index"] != window[m - 1]["tick_index"] + 1 for m in range(1, len(window))):
@@ -193,7 +193,7 @@ def extract_regime_slices(
                 if len(new_ids) != 1:
                     continue
                 new_id = next(iter(new_ids))
-                if not all(new_id in fr["cell_ids"] and len(fr["cell_ids"]) == len(cur_ids) for fr in frames[k : k + 8]):
+                if not all(new_id in fr["cell_ids"] and len(fr["cell_ids"]) == len(cur_ids) for fr in frames[k : k + 16]):
                     continue
                 pv = np.mean(np.asarray(frames[k - 1]["velocities"], dtype=np.float64), axis=0)
                 if float(np.linalg.norm(pv)) < 5.0:

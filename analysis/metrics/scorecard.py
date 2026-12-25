@@ -284,8 +284,13 @@ def evaluate_scorecard(
     sim_arrival_ms: np.ndarray | None = None,
     scaler: CoordinateScaler | None = None,
     space: UnitSpace = UnitSpace.ORIGINAL_PX,
+    one_step_vel_innovations: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """Computes the complete layered physics fidelity scorecard safely (NaN-tolerant)."""
+    """
+    Computes the complete layered physics fidelity scorecard safely (NaN-tolerant).
+    Ljung PEM `innovation_aic`/`innovation_bic` are computed STRICTLY from explicit
+    `one_step_vel_innovations` (never from autocorrelated open-loop rollout errors).
+    """
     op = np.asarray(orig_positions, dtype=np.float64)
     ov = np.asarray(orig_velocities, dtype=np.float64)
     sp = np.asarray(sim_positions, dtype=np.float64)
@@ -300,7 +305,7 @@ def evaluate_scorecard(
     sp = sp[:t_len]
     sv = sv[:t_len]
 
-    # 1. Centroid rollout RMSE at canonical horizons
+    # 1. Centroid rollout RMSE at canonical horizons + open-loop velocity rollout RMSE
     o_cent = np.mean(op, axis=1)
     s_cent = np.mean(sp, axis=1)
     horizons: dict[str, float] = {}
@@ -311,16 +316,27 @@ def evaluate_scorecard(
         else:
             horizons[f"centroid_rmse_h{h}"] = math.nan
 
-    # 2. 1-step centroid velocity innovations & AIC/BIC
     o_cv = np.mean(ov, axis=1)
     s_cv = np.mean(sv, axis=1)
     if valid_step_mask is not None and len(valid_step_mask) >= t_len:
         mask = np.asarray(valid_step_mask[:t_len], dtype=bool)
     else:
         mask = np.ones(t_len, dtype=bool)
-    vel_diff = s_cv[mask] - o_cv[mask]
-    vel_1step_rmse = float(np.sqrt(np.mean(np.sum(vel_diff * vel_diff, axis=-1)))) if len(vel_diff) > 0 else math.nan
-    aic, bic = compute_innovation_aic_bic(vel_diff, k_params=k_params)
+    open_loop_vel_diff = s_cv[mask] - o_cv[mask]
+    horizons["vel_rmse_open_loop"] = (
+        float(np.sqrt(np.mean(np.sum(open_loop_vel_diff * open_loop_vel_diff, axis=-1))))
+        if len(open_loop_vel_diff) > 0
+        else math.nan
+    )
+
+    # 2. Strict 1-step teacher-forced velocity innovations & valid AIC/BIC
+    if one_step_vel_innovations is not None and np.asarray(one_step_vel_innovations).size > 0:
+        innov = np.asarray(one_step_vel_innovations, dtype=np.float64)
+        vel_1step_rmse = float(np.sqrt(np.mean(np.sum(innov * innov, axis=-1)))) if innov.ndim >= 2 else float(np.sqrt(np.mean(innov * innov)))
+        aic, bic = compute_innovation_aic_bic(innov, k_params=k_params)
+    else:
+        vel_1step_rmse = math.nan
+        aic, bic = math.nan, math.nan
 
     # 3. Collective structure (permutation-invariant Wasserstein-1)
     structure = compute_swarm_structure_metrics(
@@ -378,5 +394,178 @@ def evaluate_scorecard(
             "turn_phase_lag_orig_ms": phase_lag_orig,
             "turn_phase_lag_sim_ms": phase_lag_sim,
             "rendered_60fps_rmse_mvw": rendered_60fps_mvw,
+        },
+    }
+
+
+def evaluate_scorecard_variable_n(
+    orig_pos_frames: list[np.ndarray],
+    orig_vel_frames: list[np.ndarray],
+    sim_pos_frames: list[np.ndarray],
+    sim_vel_frames: list[np.ndarray],
+    bft_angles: np.ndarray | None = None,
+    valid_step_mask: np.ndarray | None = None,
+    k_params: int = 0,
+    collision_threshold: float = 20.0,
+    tick_ms: float = 40.0,
+    orig_arrival_ms: np.ndarray | None = None,
+    sim_arrival_ms: np.ndarray | None = None,
+    scaler: CoordinateScaler | None = None,
+    space: UnitSpace = UnitSpace.ORIGINAL_PX,
+    one_step_vel_innovations: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """
+    Variable-`N` scorecard computing centroid, RDF, NN spacing, aspect ratio, speed CV,
+    and heading dispersion over ALL active ships on every frame (no `min_n` truncation).
+    """
+    t_raw = min(len(orig_pos_frames), len(sim_pos_frames), len(orig_vel_frames), len(sim_vel_frames))
+    valid_indices = [
+        i
+        for i in range(t_raw)
+        if np.asarray(orig_pos_frames[i]).ndim == 2
+        and np.asarray(orig_pos_frames[i]).shape[0] >= 1
+        and np.asarray(sim_pos_frames[i]).ndim == 2
+        and np.asarray(sim_pos_frames[i]).shape[0] >= 1
+        and np.asarray(orig_vel_frames[i]).ndim == 2
+        and np.asarray(orig_vel_frames[i]).shape[0] >= 1
+        and np.asarray(sim_vel_frames[i]).ndim == 2
+        and np.asarray(sim_vel_frames[i]).shape[0] >= 1
+    ]
+    t_len = len(valid_indices)
+    if t_len < 2:
+        return {"valid": False, "reason": "Insufficient non-empty frames for evaluation."}
+
+    orig_p = [np.asarray(orig_pos_frames[i], dtype=np.float64) for i in valid_indices]
+    sim_p = [np.asarray(sim_pos_frames[i], dtype=np.float64) for i in valid_indices]
+    orig_v = [np.asarray(orig_vel_frames[i], dtype=np.float64) for i in valid_indices]
+    sim_v = [np.asarray(sim_vel_frames[i], dtype=np.float64) for i in valid_indices]
+
+    o_cent = np.array([np.mean(p, axis=0) for p in orig_p], dtype=np.float64)
+    s_cent = np.array([np.mean(p, axis=0) for p in sim_p], dtype=np.float64)
+    o_cv = np.array([np.mean(v, axis=0) for v in orig_v], dtype=np.float64)
+    s_cv = np.array([np.mean(v, axis=0) for v in sim_v], dtype=np.float64)
+
+    def _collect_dists(pos_list: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+        pairs, nns = [], []
+        for p in pos_list:
+            if p.ndim != 2 or p.shape[0] < 2:
+                continue
+            n = p.shape[0]
+            ti, tj = np.triu_indices(n, k=1)
+            diff = p[:, None, :] - p[None, :, :]
+            dmat = np.sqrt(np.sum(diff * diff, axis=-1))
+            pairs.append(dmat[ti, tj])
+            np.fill_diagonal(dmat, np.inf)
+            nns.append(np.min(dmat, axis=1))
+        return (
+            np.concatenate(pairs) if pairs else np.array([], dtype=np.float64),
+            np.concatenate(nns) if nns else np.array([], dtype=np.float64),
+        )
+
+    def _collect_dyn(vel_list: list[np.ndarray]) -> tuple[float, float]:
+        cvs, hstds = [], []
+        for v in vel_list:
+            if v.ndim != 2 or v.shape[0] < 2:
+                continue
+            spds = np.hypot(v[:, 0], v[:, 1])
+            m = float(np.mean(spds))
+            if m > 1e-4:
+                cvs.append(float(np.std(spds) / m))
+            valid = spds > 1e-3
+            if np.sum(valid) >= 2:
+                angs = np.arctan2(v[valid, 1], v[valid, 0])
+                mean_a = float(np.arctan2(np.mean(np.sin(angs)), np.mean(np.cos(angs))))
+                hstds.append(float(np.degrees(np.std(_wrap_array(angs - mean_a)))))
+        return (float(np.mean(cvs)) if cvs else math.nan, float(np.mean(hstds)) if hstds else math.nan)
+
+    horizons: dict[str, float] = {}
+    for h in (1, 5, 10, 25):
+        if t_len > h:
+            err = s_cent[: h + 1] - o_cent[: h + 1]
+            horizons[f"centroid_rmse_h{h}"] = float(np.sqrt(np.mean(np.sum(err * err, axis=-1))))
+        else:
+            horizons[f"centroid_rmse_h{h}"] = math.nan
+
+    mask = (
+        np.asarray([bool(valid_step_mask[i]) for i in valid_indices], dtype=bool)
+        if valid_step_mask is not None and len(valid_step_mask) >= t_raw
+        else np.ones(t_len, dtype=bool)
+    )
+    ol_v = s_cv[mask] - o_cv[mask]
+    horizons["vel_rmse_open_loop"] = float(np.sqrt(np.mean(np.sum(ol_v * ol_v, axis=-1)))) if len(ol_v) > 0 else math.nan
+
+    if one_step_vel_innovations is not None and np.asarray(one_step_vel_innovations).size > 0:
+        innov = np.asarray(one_step_vel_innovations, dtype=np.float64)
+        v1 = float(np.sqrt(np.mean(np.sum(innov * innov, axis=-1)))) if innov.ndim >= 2 else float(np.sqrt(np.mean(innov * innov)))
+        aic, bic = compute_innovation_aic_bic(innov, k_params=k_params)
+    else:
+        v1, aic, bic = math.nan, math.nan, math.nan
+
+    op_d, onn = _collect_dists(orig_p)
+    sp_d, snn = _collect_dists(sim_p)
+    o_cv_s, o_hs = _collect_dyn(orig_v)
+    s_cv_s, s_hs = _collect_dyn(sim_v)
+    o_ang = np.arctan2(o_cv[:, 1], o_cv[:, 0])
+    s_ang = np.arctan2(s_cv[:, 1], s_cv[:, 0])
+
+    bft_aligned = (
+        np.asarray([bft_angles[i] for i in valid_indices], dtype=np.float64)
+        if bft_angles is not None and len(bft_angles) >= t_raw
+        else None
+    )
+
+    rendered_mvw = math.nan
+    if orig_arrival_ms is not None and len(orig_arrival_ms) >= t_raw:
+        oa_aligned = np.asarray([orig_arrival_ms[i] for i in valid_indices], dtype=np.float64)
+        sa_aligned = (
+            np.asarray([sim_arrival_ms[i] for i in valid_indices], dtype=np.float64)
+            if sim_arrival_ms is not None and len(sim_arrival_ms) >= t_raw
+            else np.arange(t_len, dtype=np.float64) * tick_ms
+        )
+        rendered_mvw = compute_rendered_60fps_rmse_mvw(
+            o_cent,
+            oa_aligned,
+            s_cent,
+            s_cv,
+            sa_aligned,
+            tick_ms=tick_ms,
+            scaler=scaler,
+            space=space,
+            fleet_size=int(np.median([p.shape[0] for p in orig_p])),
+        )
+
+    return {
+        "valid": True,
+        "frames": int(t_len),
+        "innovations": {
+            "vel_1step_rmse": v1,
+            "innovation_aic": aic,
+            "innovation_bic": bic,
+        },
+        "rollout": horizons,
+        "structure": {
+            "rdf_wasserstein": float(wasserstein_distance(op_d, sp_d)) if len(op_d) and len(sp_d) else math.nan,
+            "nn_dist_wasserstein": float(wasserstein_distance(onn, snn)) if len(onn) and len(snn) else math.nan,
+            "overlap_violation_rate": float(np.mean(snn < collision_threshold)) if len(snn) else math.nan,
+            "orig_overlap_violation_rate": float(np.mean(onn < collision_threshold)) if len(onn) else math.nan,
+        },
+        "dynamics": {
+            "speed_cv_orig": o_cv_s,
+            "speed_cv_sim": s_cv_s,
+            "speed_cv_abs_error": abs(s_cv_s - o_cv_s) if math.isfinite(o_cv_s) and math.isfinite(s_cv_s) else math.nan,
+            "heading_std_orig_deg": o_hs,
+            "heading_std_sim_deg": s_hs,
+            "heading_std_abs_error": abs(s_hs - o_hs) if math.isfinite(o_hs) and math.isfinite(s_hs) else math.nan,
+        },
+        "game_feel": {
+            "angular_chatter_orig": compute_angular_chatter_rate(o_ang),
+            "angular_chatter_sim": compute_angular_chatter_rate(s_ang),
+            "turn_phase_lag_orig_ms": compute_turn_phase_lag_ms(bft_aligned, o_ang, tick_ms=tick_ms)
+            if bft_aligned is not None
+            else math.nan,
+            "turn_phase_lag_sim_ms": compute_turn_phase_lag_ms(bft_aligned, s_ang, tick_ms=tick_ms)
+            if bft_aligned is not None
+            else math.nan,
+            "rendered_60fps_rmse_mvw": rendered_mvw,
         },
     }

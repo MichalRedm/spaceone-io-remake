@@ -9,6 +9,7 @@ from .scorecard import (
     compute_swarm_structure_metrics,
     compute_turn_phase_lag_ms,
     evaluate_scorecard,
+    evaluate_scorecard_variable_n,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "compute_swarm_structure_metrics",
     "compute_turn_phase_lag_ms",
     "evaluate_scorecard",
+    "evaluate_scorecard_variable_n",
 ]

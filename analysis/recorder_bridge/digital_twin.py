@@ -21,7 +21,7 @@ import numpy as np
 from analysis.bridge.csharp_runner import CSharpPhysicsBridge
 from analysis.core.session_loader import load_world_update_stream
 from analysis.lag.clock_reconstructor import reconstruct_server_clock
-from analysis.metrics.scorecard import evaluate_scorecard
+from analysis.metrics.scorecard import evaluate_scorecard_variable_n
 from analysis.simulator.engine import make_remake_mirror_simulator
 from analysis.simulator.state import FleetState, HookConfig, ShipState, TickControl
 from analysis.telemetry.regime_slicer import extract_regime_slices
@@ -32,6 +32,17 @@ from tools.recorder.original_format import list_original_recordings, resolve_ori
 from tools.recorder.timeparse import format_timestamp
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def _sanitize_json(obj: Any) -> Any:
+    """Replaces non-finite floats (NaN/Inf) with None for strict RFC-8259 JSON output."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json(v) for v in obj]
+    return obj
 
 
 def _encode_net_world_view_quantum(
@@ -281,8 +292,11 @@ def build_digital_twin_s1rec(
 
     scaler = CoordinateScaler.from_hook_dict(merged_hook)
     step_ms = float(merged_hook.get("StepTime", 40) or 40)
-    vel_scale = scaler.orig_to_remake_velocity_scale()
-    spatial_scale = scaler.orig_to_remake_spatial_scale(len(frames[0]["ships"]))
+    # Use a single consistent engine world scale (`vel_scale`) across positions, bft, and velocities
+    # so distance/tick == velocity/tick with zero silent scale distortion.
+    world_scale = scaler.orig_to_remake_velocity_scale()
+    viewport_spatial_scale_n0 = scaler.orig_to_remake_spatial_scale(len(frames[0]["ships"]))
+    lead_in_ms = max(0, int(frames[0]["elapsed_ms"]))
 
     # Re-center around initial fleet centroid to avoid false OOB death inside Remake arena.
     cx0 = frames[0]["bcx"]
@@ -292,13 +306,13 @@ def build_digital_twin_s1rec(
 
     init_ships: list[dict[str, Any]] = []
     for c in frames[0]["ships"]:
-        vx_ms = (float(c["velX"]) * vel_scale) / step_ms
-        vy_ms = (float(c["velY"]) * vel_scale) / step_ms
+        vx_ms = (float(c["velX"]) * world_scale) / step_ms
+        vy_ms = (float(c["velY"]) * world_scale) / step_ms
         ang = math.atan2(vy_ms, vx_ms) if (vx_ms * vx_ms + vy_ms * vy_ms) > 1e-8 else fleet_ang0
         init_ships.append(
             {
-                "X": (float(c["x"]) - cx0) * spatial_scale,
-                "Y": (float(c["y"]) - cy0) * spatial_scale,
+                "X": (float(c["x"]) - cx0) * world_scale,
+                "Y": (float(c["y"]) - cy0) * world_scale,
                 "MomentumX": vx_ms,
                 "MomentumY": vy_ms,
                 "Angle": ang,
@@ -308,31 +322,42 @@ def build_digital_twin_s1rec(
             }
         )
 
-    total_ticks = len(frames) - 1
+    # Expand dropped server-tick gaps (`delta_ticks > 1`) into hold steps so simulated time stays
+    # locked to original server time without drifting on packet loss.
     inputs: list[dict[str, Any]] = []
-    for t in range(total_ticks):
-        cur = frames[t + 1]
-        prv = frames[t]
-        bftx = cur["bft"][0] * spatial_scale
-        bfty = cur["bft"][1] * spatial_scale
+    frame_sim_ticks: list[int] = [0]
+    cur_tick = 0
+    for i in range(1, len(frames)):
+        cur = frames[i]
+        prv = frames[i - 1]
+        dk = max(1, int(cur["delta_ticks"]))
+        bftx = cur["bft"][0] * world_scale
+        bfty = cur["bft"][1] * world_scale
         boost = bool(cur["is_dashing"] and not prv["is_dashing"])
         add_ships = 0
         if not cur["is_dashing"] and not prv["is_dashing"]:
             cur_ids = {int(c["id"]) for c in cur["ships"] if not c.get("isSplitting")}
             prv_ids = {int(c["id"]) for c in prv["ships"] if not c.get("isSplitting")}
             add_ships = max(0, len(cur_ids - prv_ids))
-        elapsed_val = int(round((t + 1) * step_ms + (cur["estimated_lag_ms"] if apply_estimated_jitter else 0.0)))
-        inputs.append(
-            {
-                "Tick": t,
-                "AimTargetX": bftx,
-                "AimTargetY": bfty,
-                "Boost": boost,
-                "Shoot": False,
-                "AddShips": add_ships,
-                "ElapsedMs": max(0, elapsed_val),
-            }
-        )
+
+        for sub in range(dk):
+            is_final = sub == dk - 1
+            sim_t_ms = lead_in_ms + int(round((cur_tick + 1) * step_ms))
+            elapsed_val = sim_t_ms + (int(round(cur["estimated_lag_ms"])) if apply_estimated_jitter else 0)
+            inputs.append(
+                {
+                    "Tick": cur_tick,
+                    "AimTargetX": bftx,
+                    "AimTargetY": bfty,
+                    "Boost": boost if is_final else False,
+                    "Shoot": False,
+                    "AddShips": add_ships if is_final else 0,
+                    "ElapsedMs": max(0, elapsed_val),
+                }
+            )
+            cur_tick += 1
+        frame_sim_ticks.append(cur_tick)
+    total_ticks = cur_tick
 
     out_path = Path(out_s1rec)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -349,6 +374,7 @@ def build_digital_twin_s1rec(
             "FleetTurnSign": 1.0,
             "PlayerName": player_name,
             "ShipSprite": "ship_cyan",
+            "InitialElapsedMs": lead_in_ms,
             "InitialShips": init_ships,
             "Inputs": inputs,
             "EmitS1RecPath": str(out_path),
@@ -356,15 +382,16 @@ def build_digital_twin_s1rec(
         cs_res = runner.run_batch([sc_req])["Results"][0]
         sim_pos_list = []
         sim_vel_list = []
-        for tk in cs_res["Ticks"]:
+        for idx_tick in frame_sim_ticks:
+            tk = cs_res["Ticks"][min(idx_tick, len(cs_res["Ticks"]) - 1)]
             active = [s for s in tk["Ships"] if not s["Abandoned"]] or tk["Ships"]
             sim_pos_list.append(
-                np.array([[s["X"] / spatial_scale, s["Y"] / spatial_scale] for s in active], dtype=np.float64)
+                np.array([[s["X"] / world_scale, s["Y"] / world_scale] for s in active], dtype=np.float64)
             )
             sim_vel_list.append(
                 np.array(
                     [
-                        [(s["MomentumX"] * step_ms) / vel_scale, (s["MomentumY"] * step_ms) / vel_scale]
+                        [(s["MomentumX"] * step_ms) / world_scale, (s["MomentumY"] * step_ms) / world_scale]
                         for s in active
                     ],
                     dtype=np.float64,
@@ -402,6 +429,8 @@ def build_digital_twin_s1rec(
         sent_ids: set[int] = set()
         sim_pos_list = []
         sim_vel_list = []
+        frame_sim_tick_set = set(frame_sim_ticks)
+        last_el_ms = 0
         with ReplayWriter(
             out_path,
             {
@@ -429,7 +458,9 @@ def build_digital_twin_s1rec(
                     )
                     el_ms = int(inp["ElapsedMs"])
                 else:
-                    el_ms = 0
+                    el_ms = lead_in_ms
+                el_ms = max(last_el_ms, el_ms)
+                last_el_ms = el_ms
                 combined = state.ships + state.abandoned_ships
                 cur_ids = {s.ship_id for s in combined}
                 dels = sorted(sent_ids - cur_ids)
@@ -454,19 +485,20 @@ def build_digital_twin_s1rec(
                     world_size=int(hook.world_size),
                 )
                 rw.write_frame(el_ms, payload)
-                sim_pos_list.append(
-                    np.array([[s.x / spatial_scale, s.y / spatial_scale] for s in active], dtype=np.float64)
-                )
-                sim_vel_list.append(
-                    np.array(
-                        [[(s.vx * step_ms) / vel_scale, (s.vy * step_ms) / vel_scale] for s in active],
-                        dtype=np.float64,
+                if t in frame_sim_tick_set:
+                    sim_pos_list.append(
+                        np.array([[s.x / world_scale, s.y / world_scale] for s in active], dtype=np.float64)
                     )
-                )
+                    sim_vel_list.append(
+                        np.array(
+                            [[(s.vx * step_ms) / world_scale, (s.vy * step_ms) / world_scale] for s in active],
+                            dtype=np.float64,
+                        )
+                    )
     else:
         raise ValueError(f"Unsupported engine '{engine}'. Choose 'csharp' or 'python'.")
 
-    # Align on minimum common ship count per frame for centroid/structure scorecard.
+    # Evaluate over ALL active ships per frame (no min_n truncation!).
     orig_p_list = [
         np.array([[float(c["x"]) - cx0, float(c["y"]) - cy0] for c in fr["ships"]], dtype=np.float64)
         for fr in frames
@@ -476,24 +508,22 @@ def build_digital_twin_s1rec(
         for fr in frames
     ]
     t_common = min(len(orig_p_list), len(sim_pos_list))
-    min_n = min(min(len(p) for p in orig_p_list[:t_common]), min(len(p) for p in sim_pos_list[:t_common]))
-    orig_p_arr = np.stack([p[:min_n] for p in orig_p_list[:t_common]], axis=0)
-    orig_v_arr = np.stack([v[:min_n] for v in orig_v_list[:t_common]], axis=0)
-    sim_p_arr = np.stack([p[:min_n] for p in sim_pos_list[:t_common]], axis=0)
-    sim_v_arr = np.stack([v[:min_n] for v in sim_vel_list[:t_common]], axis=0)
     orig_arr_ms = np.array([fr["elapsed_ms"] for fr in frames[:t_common]], dtype=np.float64)
-    sim_arr_ms = np.array([0.0] + [inp["ElapsedMs"] for inp in inputs[: t_common - 1]], dtype=np.float64)
+    sim_arr_ms = np.array(
+        [lead_in_ms] + [inputs[idx - 1]["ElapsedMs"] for idx in frame_sim_ticks[1:t_common]],
+        dtype=np.float64,
+    )
     bft_angs = np.array([math.atan2(fr["bft"][1], fr["bft"][0]) for fr in frames[:t_common]], dtype=np.float64)
     valid_mask = np.array(
         [(fr["delta_ticks"] == 1 and not fr["zoh_repeat"] and not fr["is_dashing"]) for fr in frames[:t_common]],
         dtype=bool,
     )
 
-    scorecard = evaluate_scorecard(
-        orig_positions=orig_p_arr,
-        orig_velocities=orig_v_arr,
-        sim_positions=sim_p_arr,
-        sim_velocities=sim_v_arr,
+    scorecard = evaluate_scorecard_variable_n(
+        orig_pos_frames=orig_p_list[:t_common],
+        orig_vel_frames=orig_v_list[:t_common],
+        sim_pos_frames=sim_pos_list[:t_common],
+        sim_vel_frames=sim_vel_list[:t_common],
         bft_angles=bft_angs,
         valid_step_mask=valid_mask,
         tick_ms=step_ms,
@@ -508,16 +538,18 @@ def build_digital_twin_s1rec(
         "engine": engine,
         "s1rec_path": str(out_path),
         "window_sec": [float(start_sec), float(end_sec)],
+        "lead_in_ms": lead_in_ms,
         "ticks": int(total_ticks),
-        "spatial_scale": spatial_scale,
-        "velocity_scale": vel_scale,
+        "world_scale": world_scale,
+        "viewport_spatial_scale_n0": viewport_spatial_scale_n0,
+        "converter_to_viewport_ratio_n0": world_scale / viewport_spatial_scale_n0,
         "apply_estimated_jitter": apply_estimated_jitter,
         "scorecard": scorecard,
     }
     if scorecard_out is not None:
         sc_path = Path(scorecard_out)
         sc_path.parent.mkdir(parents=True, exist_ok=True)
-        sc_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        sc_path.write_text(json.dumps(_sanitize_json(summary), indent=2, allow_nan=False), encoding="utf-8")
     return summary
 
 
@@ -649,4 +681,5 @@ def render_twin_comparison_mp4(
         "overlay_50_mp4": str(overlay_mp4),
         "scorecard_json": str(scorecard_path),
     }
+    scorecard_path.write_text(json.dumps(_sanitize_json(summary), indent=2, allow_nan=False), encoding="utf-8")
     return summary

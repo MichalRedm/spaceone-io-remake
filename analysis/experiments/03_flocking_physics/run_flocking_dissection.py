@@ -11,8 +11,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import numpy as np
 
 from analysis.core.session_loader import get_playback_files, load_world_update_stream
@@ -45,6 +47,7 @@ def run_dissection(max_files: int = 4, max_packets: int = 4000, window_len: int 
                         "velocities": sl.velocities,
                         "bft": sl.bft,
                         "delta_ticks": sl.delta_ticks,
+                        "is_bft_zoh_repeat": sl.is_bft_zoh_repeat,
                     }
                 )
                 pos = np.asarray(sl.positions, dtype=np.float64)
