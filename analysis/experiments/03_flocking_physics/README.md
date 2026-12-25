@@ -115,4 +115,4 @@ Fresh baselines captured using the new framework after Iteration 1 alignment fix
 - **Spawn shootback (`run_spawn_shootback_analysis.py`, 162 clean `k = -3..+15` births)**:
   - Original `v_ratio = [0.427, 1.160, 0.912, 1.080, 0.995, 1.031]` vs. C# Remake `[0.200, 0.600, 1.151, 1.001, 1.001, 1.001]`.
   - Kinematic offset (consistent `world_scale`): original `[-5.35, -3.55, -4.13, -3.45, -3.56, -2.51]` orig px vs. Remake `[4.88, -2.93, -6.69, -5.27, -5.26, -5.26]` orig px eq (`spawn_long_offset_rmse = 4.571 orig px eq`, `spawn_v_ratio_rmse = 0.267`).
-  - Viewport-normalized offset (`mVW` at `N = 6`): original `[-2.12, -1.41, -1.64, -1.37, -1.41, -0.99]` vs. Remake `[3.05, -1.83, -4.18, -3.29, -3.28, -3.28]`.
+  - Viewport-normalized offset (`mVW` at `N = 6`, constant `1.0` original alive-player zoom): original `[-2.79, -1.85, -2.15, -1.80, -1.85, -1.31]` vs. Remake `[3.05, -1.83, -4.18, -3.29, -3.28, -3.28]`.

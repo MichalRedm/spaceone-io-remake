@@ -151,9 +151,39 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
         },
     ]
     fake_meta = {"recording_id": "synthetic_gap", "source": "mock"}
+    minimal_hook = {
+        "StepTime": 40,
+        "WorldSize": 1500,
+        "BaseThrustConverter": 0.0024,
+        "MaxMomentumCoefficient": 6.5,
+        "ShotThrustConverter": 0.00156,
+    }
+    captured_sim_arr: list[float] = []
+    orig_eval = dt_mod.evaluate_scorecard_variable_n
+
+    def _spy_eval(*args, **kwargs):
+        captured_sim_arr.extend(float(x) for x in kwargs["sim_arrival_ms"])
+        return orig_eval(*args, **kwargs)
+
+    captured_add_ships: list[int] = []
+    orig_make_sim = dt_mod.make_remake_mirror_simulator
+
+    def _spy_make_sim(*args, **kwargs):
+        sim = orig_make_sim(*args, **kwargs)
+        orig_step = sim.step
+
+        def _spy_step(state, ctrl, hook):
+            captured_add_ships.append(int(ctrl.add_ships))
+            return orig_step(state, ctrl, hook)
+
+        sim.step = _spy_step
+        return sim
 
     monkeypatch.setattr(dt_mod, "resolve_original_recording", lambda _rec: tmp_path / "synthetic_gap")
     monkeypatch.setattr(dt_mod, "_extract_my_fleet_window", lambda _p, _s, _e: (fake_frames, fake_meta))
+    monkeypatch.setattr(dt_mod.CSharpPhysicsBridge, "dump_default_hook", lambda _self: minimal_hook)
+    monkeypatch.setattr(dt_mod, "evaluate_scorecard_variable_n", _spy_eval)
+    monkeypatch.setattr(dt_mod, "make_remake_mirror_simulator", _spy_make_sim)
 
     twin_path = tmp_path / "gap_jitter_twin.s1rec"
     summary = build_digital_twin_s1rec(
@@ -169,6 +199,8 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
     archive = read_replay(twin_path)
     assert len(archive.frames) == 5
     timestamps = [fr.elapsed_ms for fr in archive.frames]
-    assert timestamps == sorted(timestamps)
-    assert timestamps[0] == 500
+    assert timestamps == [500, 680, 720, 760, 760]
+    assert captured_sim_arr == [500.0, 760.0, 760.0]
+    # Multi-tick gap (dk=3) must not enqueue add_ships.
+    assert captured_add_ships == [0, 0, 0, 0]
     assert math.isfinite(summary["scorecard"]["game_feel"]["rendered_60fps_rmse_mvw"])

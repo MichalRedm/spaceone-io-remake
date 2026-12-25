@@ -68,11 +68,11 @@ def test_velocity_per_tick_transitivity_across_fleet_sizes() -> None:
         assert direct == pytest.approx(via_vp, abs=1e-9)
 
 
-def test_mvw_and_orig_camera_zoom_decrease_with_fleet_size() -> None:
+def test_mvw_and_orig_camera_zoom_constant_for_alive_player() -> None:
     scaler = CoordinateScaler()
-    assert scaler.orig_camera_zoom(1) == pytest.approx(1.0)
-    assert scaler.orig_camera_zoom(10) < scaler.orig_camera_zoom(1)
-    assert 0.45 <= scaler.orig_camera_zoom(60) < 1.0
+    for n in (1, 10, 60):
+        assert scaler.orig_camera_zoom(n) == pytest.approx(1.0)
+        assert scaler.orig_to_remake_spatial_scale(n) == pytest.approx(1000.0 / 1920.0, rel=1e-9)
     assert scaler.remake_camera_zoom(10) == pytest.approx(1.0)
-    assert scaler.to_mvw(1920.0, UnitSpace.ORIGINAL_PX, fleet_size=1) == pytest.approx(1000.0)
-    assert scaler.to_mvw(1000.0, UnitSpace.REMAKE_UNITS, fleet_size=1) == pytest.approx(1000.0)
+    assert scaler.to_mvw(1920.0, UnitSpace.ORIGINAL_PX, fleet_size=60) == pytest.approx(1000.0)
+    assert scaler.to_mvw(1000.0, UnitSpace.REMAKE_UNITS, fleet_size=60) == pytest.approx(1000.0)
