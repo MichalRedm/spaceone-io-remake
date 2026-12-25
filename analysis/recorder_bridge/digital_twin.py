@@ -322,15 +322,16 @@ def build_digital_twin_s1rec(
             }
         )
 
-    # Expand dropped server-tick gaps (`delta_ticks > 1`) into hold steps so simulated time stays
-    # locked to original server time without drifting on packet loss.
+    # Expand dropped server-tick gaps and skipped non-alive `isMyFleet` packets using `tick_index`
+    # deltas so simulated time stays locked to original server time without drifting.
     inputs: list[dict[str, Any]] = []
     frame_sim_ticks: list[int] = [0]
     cur_tick = 0
+    last_elapsed_val = lead_in_ms
     for i in range(1, len(frames)):
         cur = frames[i]
         prv = frames[i - 1]
-        dk = max(1, int(cur["delta_ticks"]))
+        dk = max(1, int(cur["tick_index"] - prv["tick_index"]))
         bftx = cur["bft"][0] * world_scale
         bfty = cur["bft"][1] * world_scale
         boost = bool(cur["is_dashing"] and not prv["is_dashing"])
@@ -344,6 +345,8 @@ def build_digital_twin_s1rec(
             is_final = sub == dk - 1
             sim_t_ms = lead_in_ms + int(round((cur_tick + 1) * step_ms))
             elapsed_val = sim_t_ms + (int(round(cur["estimated_lag_ms"])) if apply_estimated_jitter else 0)
+            elapsed_val = max(last_elapsed_val, max(0, elapsed_val))
+            last_elapsed_val = elapsed_val
             inputs.append(
                 {
                     "Tick": cur_tick,
@@ -352,7 +355,7 @@ def build_digital_twin_s1rec(
                     "Boost": boost if is_final else False,
                     "Shoot": False,
                     "AddShips": add_ships if is_final else 0,
-                    "ElapsedMs": max(0, elapsed_val),
+                    "ElapsedMs": elapsed_val,
                 }
             )
             cur_tick += 1
@@ -513,9 +516,17 @@ def build_digital_twin_s1rec(
         [lead_in_ms] + [inputs[idx - 1]["ElapsedMs"] for idx in frame_sim_ticks[1:t_common]],
         dtype=np.float64,
     )
+    sim_arr_ms = np.maximum.accumulate(sim_arr_ms)
     bft_angs = np.array([math.atan2(fr["bft"][1], fr["bft"][0]) for fr in frames[:t_common]], dtype=np.float64)
     valid_mask = np.array(
-        [(fr["delta_ticks"] == 1 and not fr["zoh_repeat"] and not fr["is_dashing"]) for fr in frames[:t_common]],
+        [
+            (
+                (fr["delta_ticks"] == 1 if idx == 0 else (fr["tick_index"] - frames[idx - 1]["tick_index"]) == 1)
+                and not fr["zoh_repeat"]
+                and not fr["is_dashing"]
+            )
+            for idx, fr in enumerate(frames[:t_common])
+        ],
         dtype=bool,
     )
 
