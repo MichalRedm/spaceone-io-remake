@@ -84,6 +84,8 @@ def extract_continuous_tracks(
                                 "y": float(cell["y"]),
                                 "vx": float(cell["velX"]),
                                 "vy": float(cell["velY"]),
+                                "bftx": float(fleet.get("bftx", 0.0)),
+                                "bfty": float(fleet.get("bfty", 0.0)),
                                 "size": f_size,
                             }
                         )
@@ -143,14 +145,11 @@ def run_benchmark(
             initial_vel = np.array([track[0]["vx"], track[0]["vy"]])
             f_size = track[0]["size"]
 
-            angles = []
-            for i in range(len(track) - 1):
-                angles.append(
-                    math.atan2(
-                        track[i + 1]["y"] - track[i]["y"],
-                        track[i + 1]["x"] - track[i]["x"],
-                    )
-                )
+            # Drive strictly from recorded player cursor input (bft), never future displacement angle!
+            angles = [
+                math.atan2(track[i]["bfty"], track[i]["bftx"])
+                for i in range(len(track) - 1)
+            ]
 
             true_pos = np.array([[p["x"], p["y"]] for p in track])
             sim_pos = sim.simulate_trajectory(

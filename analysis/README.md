@@ -6,29 +6,38 @@ This directory contains research scripts, binary telemetry decoders, simulation 
 
 ## 📂 Architecture & Tooling
 
+All physics reproduction tooling runs in an isolated `uv` environment (`analysis/pyproject.toml`):
+
+```powershell
+uv sync --project analysis
+uv run --project analysis pytest analysis/tests -v
+uv run --project analysis python -m analysis verify-parity
+uv run --project analysis python -m analysis dejitter 2LTLT1~F --max-packets 3000
+uv run --project analysis python -m analysis mine-clips --regime spawn_shootback_births --top-k 5
+uv run --project analysis python -m analysis twin --recording 2LTLT1~F --start 1:30 --end 1:45 -o recordings/twin_eval
+```
+
 ```
 analysis/
-├── core/                                        # Reusable telemetry parsers & math library
-│   ├── binary_reader.py                         # Endian & vbyte stream decoder
-│   ├── packet_parser.py                         # WorldUpdate, Fleet, Cell & Borders schema decoders
-│   ├── session_loader.py                        # Multi-file playback session iterators & batch loaders
-│   └── kinematics.py                            # C# step simulation, trajectory RMSE & loss formulation
-├── experiments/                                 # Phase-aligned reverse-engineering experiment suites
-│   ├── 01_invariants/                           # Phase 1: Physical constants & absolute time invariants
-│   │   └── bullet_lifetimes/
-│   │       ├── measure_lifetimes.py             # 41-session empirical bullet lifetime extraction pipeline
-│   │       ├── fit_models.py                    # Regressions (Linear vs Power vs Log) & C# table generator
-│   │       └── validate_viewport.py             # AOI boundary & camera distance validation
-│   └── 02_movement_models/                      # Phase 2: Single-ship motion models & trajectory tracking
-│       ├── kinematic_calibration.py             # Speed profiler across fleet sizes (cruise vs dash)
-│       ├── compare_trajectories.py              # Discrete C# simulation vs ground truth RMSE benchmark
-│       └── generate_comparison_report.py       # Interactive Plotly visualizer (paths & speed curves)
-├── datasets/                                    # Persisted datasets, metrics & HTML reports
-│   ├── bullet_lifetime_experiment_results.json  # 41-session empirical bullet lifetime dataset (27k full shots)
-│   ├── kinematic_calibration_results.json       # Empirical speeds & candidate physics presets
-│   ├── recording_vs_simulation_comparison.json  # 291-track trajectory tracking loss metrics
-│   └── kinematic_comparison_report.html         # Interactive Plotly visualizer (paths & speeds)
-└── README.md                                    # This documentation & reverse-engineering guide
+├── pyproject.toml                               # Isolated uv project (numpy, scipy, pytest, plotly)
+├── cli.py / __main__.py                         # Unified CLI (`python -m analysis`)
+├── core/                                        # Compatibility wrappers delegating to tools.recorder.original_format
+├── units/coordinate_scaler.py                   # Explicit ORIGINAL_PX <-> VIEWPORT_NORM <-> REMAKE_UNITS scaler
+├── lag/
+│   ├── clock_reconstructor.py                   # Paxson lower-convex-hull server tick & variable lag estimator
+│   └── observation_operator.py                  # int32 truncation + original 100 ms lerp / remake dead-reckoning
+├── telemetry/regime_slicer.py                   # Session-split slicer across 6 canonical physics regimes
+├── simulator/                                   # Composable Python fleet simulator mirroring World.StepAt
+├── bridge/                                      # Headless C# Game.Engine bridge & 6-scenario Golden-Trace Parity Gate
+├── metrics/scorecard.py                         # Layered scorecard (1-step AIC/BIC, W1 RDF/NN, CV, chatter, 60 FPS mVW)
+├── identification/                              # Katz/Lukeman force maps, weak-form WSINDy, two-stage optimizer
+├── recorder_bridge/digital_twin.py              # Clip miner + Digital Twin .s1rec + ffmpeg hstack/overlay comparator
+├── experiments/
+│   ├── 01_invariants/                           # Phase 1: absolute invariants (lifetimes, speeds, cooldowns, decay)
+│   ├── 02_movement_models/                      # Phase 2: movement model zoo (fixed bft inputs & innovation AIC)
+│   └── 03_flocking_physics/                     # Phase 3: unified dissection, benchmark & spawn shootback runners
+├── tests/                                       # Automated pytest suite (including C# <-> Python parity gate)
+└── verify_codebase_map.py                       # Zero-dependency stdlib path checker for codebase_map.md
 ```
 
 ---
@@ -108,35 +117,31 @@ Extracted from over **3.8M ship frames**, **413k food orbs**, and **112k laser s
    - Adjusting converters without accounting for camera FOV distorted visual speed across screen pixels.
    - Bullets (which set velocity directly) became disconnected from ship momentum, causing boosted ships to outrun their own fire or triggering premature mid-air explosion animations.
 
-2. **The Movement Physics Might Not Be Pure Drag**:
-   Original Spaceone was built in Rust/C++ compiled to WebAssembly. The actual server movement model may be a direct step-integrated velocity with turning rate limits or constant-speed kinematics, rather than continuous exponential drag damping.
+2. **Verified Discrete Fixed-Timestep Kinematics (Not Pure Drag)**:
+   Original Spaceone was built in Rust/C++ compiled to WebAssembly at a fixed 25 Hz (`40 ms`) tick. Empirical analysis confirmed that ship movement uses heading-oriented kinematic velocity with bounded turn rates and speed-dip rather than pure exponential drag damping.
 
 ---
 
-## 🎯 Step-by-Step Reverse Engineering Roadmap
+## 🎯 Reverse-Engineering Roadmap & Current Status
 
-To systematically build an authentic remake without compounding errors, future physics work will proceed in strict isolated stages:
+Physics reconstruction progresses in strict isolated stages using the Hybrid Dual-Engine framework (`Game.Engine --physics-sim` + composable Python `analysis/` spine + Digital Twin `.s1rec` / MP4 comparison):
 
 ```
 [ Phase 1: Absolute Invariants ] ➔ [ Phase 2: Core Movement Model ] ➔ [ Phase 3: Fleet & Follower Dynamics ] ➔ [ Phase 4: Viewport & Pacing ]
 ```
 
-### Phase 1: Absolute Invariants (Easiest, Absolute Units)
-- **Bullet Lifespan & Range**: [DONE] Calibrated to discrete empirical table `Hook.BulletLifeTable[N]` ($1560\text{ ms} - 3040\text{ ms}$) verified across 27,127 full shots (`analysis/datasets/bullet_lifetime_experiment_results.json`).
-- **Cooldown Times**: [DONE] Calibrated to exact discrete formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor\text{ ticks}$ ($\tau = K(N) \cdot 40\text{ ms}$) verified across 4,467 cooldown events (`analysis/datasets/shot_cooldown_experiment_results.json`).
-- **Tick Frequency**: Fixed 25Hz ($40\text{ ms}$) protocol synchronization.
+### Phase 1: Absolute Invariants (Easiest, Absolute Units) — DONE
+- **Bullet Lifespan & Range**: Calibrated to discrete empirical table `Hook.BulletLifeTable[N]` ($1560\text{ ms} - 3040\text{ ms}$) verified across 27,127 full shots (`analysis/datasets/bullet_lifetime_experiment_results.json`).
+- **Cooldown Times**: Calibrated to exact discrete formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor\text{ ticks}$ ($\tau = K(N) \cdot 40\text{ ms}$) verified across 4,467 cooldown events (`analysis/datasets/shot_cooldown_experiment_results.json`).
+- **Tick Frequency**: Fixed 25 Hz ($40\text{ ms}$) protocol synchronization.
 
-### Phase 2: Reverse-Engineering the Core Movement Model
-- Isolate single-ship ($N=1$) straight flight and turn trajectories from playback recordings.
-- Test candidate motion models against empirical trajectories:
-  - Model A: Discrete drag damping ($\vec{v}_{t+1} = (\vec{v}_t + \vec{a}) \cdot d$).
-  - Model B: Heading-oriented kinematic velocity ($\vec{v} = v_{\text{target}}(\cos\theta, \sin\theta)$ with max angular speed $\omega$).
-  - Model C: Acceleration-clamped momentum.
-- Select the model with minimum trajectory RMSE before touching any multi-ship parameters.
+### Phase 2: Core Movement Model (Model B) — IMPLEMENTED & PARITY-VERIFIED
+- Single-ship ($N=1$) straight cruise, turn, speed-dip, and 3-phase boost physics are implemented in `Game.Engine` and mirrored in `analysis/simulator/` with `< 1e-3` C# ↔ Python golden-trace parity across 6 canonical scenarios.
+- `compare_trajectories.py` and `model_tuner.py` drive rollouts from server-latched `bft` inputs (with optional `--input-mode dbf` comparison).
 
-### Phase 3: Fleet Swarm & Follower Dynamics
-- Extract follower ship offsets relative to the leader during steady cruise, acceleration, and sharp turns.
-- Calibrate separation distance, cohesion springs, and trailing alignment independently from single-ship kinematics.
+### Phase 3: Fleet Swarm & Follower Dynamics — ACTIVE
+- De-jittered clock reconstruction (`analysis/lag/`), regime slicing (`analysis/telemetry/`), layered game-feel scorecards (`analysis/metrics/`), Katz/Lukeman anisotropic force maps + WSINDy identification (`analysis/identification/`), and Digital Twin side-by-side MP4 comparison (`analysis/recorder_bridge/`) are in place.
+- Live gameplay tuning (velocity-coupled flocking, scaling `60px`/`100px` radii into remake units, and original `zoom(N)`) is queued for a dedicated follow-up `tune/...` PR backed by this framework.
 
-### Phase 4: Viewport, Camera & Visual Pacing
-- Harmonize client camera FOV, rendering scale, and sprite proportions only after the underlying movement and swarm mechanics are verified.
+### Phase 4: Viewport, Camera & Visual Pacing — QUEUED
+- Harmonize client camera FOV (`zoom(N)`), rendering scale, and sprite proportions once the flocking physics follow-up lands.

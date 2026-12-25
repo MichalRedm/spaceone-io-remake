@@ -17,7 +17,7 @@ The original Spaceone.io game featured distinct, highly organic fleet swarm mech
 
 Data extracted from 41 binary playback sessions (`reference/space1-original/server-ansible/record/playback/*`) using the scripts in this directory:
 
-### A. Local Cursor Compaction Curve (`tune_compaction_curve.py`, `local_compaction.py`)
+### A. Local Cursor Compaction Curve (`tune_compaction_curve.py`)
 - In the original game, compaction around the cursor was **subtle and localized**:
   - Baseline cruising inter-ship spacing: $\approx 34.9\text{ px}$.
   - Maximum compaction spacing at cursor ($d = 0\text{ px}$): $\approx 33.2\text{ px}$ (a maximum compression of only $\approx 5.0\%$).
@@ -87,15 +87,32 @@ When deeper modeling and optimization are undertaken with more advanced AI model
 
 ## 6. Scripts Inventory
 
+The former flat scratch scripts (`check_orbit.py`, `custom_benchmark.py`, `local_compaction.py`, `measure_cursor_compaction.py`, `sim_compaction.py`, `sim_steering_fade.py`, `true_radius.py`) were consolidated into unified runners backed by the shared `analysis/` spine (preserved in Git history):
+
 | Script | Purpose |
 | :--- | :--- |
+| `run_flocking_dissection.py` | Semi-implicit Euler residual diagnostic (close vs. far neighbors), Katz/Lukeman anisotropic force maps, and weak-form WSINDy sparse regression. |
+| `run_flocking_benchmark.py` | Benchmarks `RemakePositionPBD`, `VelocityCoupledXPBD`, and `ContinuousSpringDamper` on the layered scorecard (Wasserstein RDF, overlap rate, speed CV, heading std, chatter). |
+| `run_spawn_shootback_analysis.py` | Compares original newborn ship velocity ringdown & longitudinal offset against headless C# `Game.Engine --physics-sim`. |
 | `measure_in_flock_velocity_variance.py` | Extracts intra-fleet heading standard deviation and 95th percentile from cruising replays. |
 | `tune_compaction_curve.py` | Measures mean neighbor distance as a function of cursor distance (identifying the 5% / 60px curve). |
-| `local_compaction.py` | Compares neighbor spacing near the cursor vs. distant fleet regions. |
-| `measure_cursor_compaction.py` | Telemetry extraction of cursor proximity metrics across multi-ship fleets. |
 | `measure_fleet_radius.py` | Analyzes fleet spatial radius scaling as a function of ship count $N$. |
-| `check_orbit.py` | Evaluates angular velocity and heading changes for ships near the cursor. |
-| `custom_benchmark.py` | Benchmarks simulated flocking metrics against recorded ground-truth telemetry. |
-| `sim_steering_fade.py` | Kinematic simulation of ship steering trajectories with various fade parameters. |
-| `sim_compaction.py` | Evaluates spatial compression dynamics under PBD relaxation. |
-| `true_radius.py` | Measures effective collision packing radius per ship from replay data. |
+| `measure_flocking.py` | Legacy multi-ship flocking summary exporter. |
+| `benchmark_flocking.py` | Legacy 25-step rollout benchmark retained for historical comparison. |
+| `generate_flocking_report.py` | Standalone HTML Chart.js report generator. |
+
+---
+
+## 7. Baseline Diagnostics Queued for Follow-Up Tuning PR
+
+Fresh baselines captured using the new framework after Iteration 1 alignment fixes (live `Game.Engine` untouched in this PR):
+- **Semi-implicit Euler residual (`run_flocking_dissection.py`, 4 files, 66 slices)**: `close < 26px` (`n=23,358`): `p50=1.0, p95=1.4142, p99=1.4142`; `far > 38px` (`n=6,275`): `p50=0.0, p95=1.4142, p99=1.4142` — confirms original swarm forces acted through **velocity**, not position-only PBD.
+- **WSINDy linear isotropic check (`515,135` force-map samples, `84,770` ZOH-masked `bft[t+1]` weak-form rows)**: $R^2 = 0.0106$, indicating original flocking is non-linear / anisotropic / constraint-projected rather than a simple linear spring-damper force on raw `bft`.
+- **Layered benchmark (`run_flocking_benchmark.py`, 12 slices, consistent `world_scale`)**:
+  - `RemakePositionPBD`: `rdf_wasserstein = 7.622`, `overlap = 1.54%`, `speed_cv_abs_error = 0.1826`, `heading_std_abs_error = 5.230 deg`, `centroid_rmse_h10 = 30.356 orig px`, `chatter = 0.00661`.
+  - `VelocityCoupledXPBD`: `rdf_wasserstein = 10.996`, `overlap = 1.27%`, `speed_cv_abs_error = 0.1467`, `heading_std_abs_error = 9.424 deg`, `centroid_rmse_h10 = 36.514 orig px`, `chatter = 0.00800`.
+  - `ContinuousSpringDamper` (un-tuned prototype): `rdf_wasserstein = 26.961`, `overlap = 10.01%`, `speed_cv_abs_error = 0.2314`, `heading_std_abs_error = 48.240 deg`, `centroid_rmse_h10 = 41.014 orig px`, `chatter = 0.06386`.
+- **Spawn shootback (`run_spawn_shootback_analysis.py`, 162 clean `k = -3..+15` births)**:
+  - Original `v_ratio = [0.427, 1.160, 0.912, 1.080, 0.995, 1.031]` vs. C# Remake `[0.200, 0.600, 1.151, 1.001, 1.001, 1.001]`.
+  - Kinematic offset (consistent `world_scale`): original `[-5.35, -3.55, -4.13, -3.45, -3.56, -2.51]` orig px vs. Remake `[4.88, -2.93, -6.69, -5.27, -5.26, -5.26]` orig px eq (`spawn_long_offset_rmse = 4.571 orig px eq`, `spawn_v_ratio_rmse = 0.267`).
+  - Viewport-normalized offset (`mVW` at `N = 6`): original `[-2.12, -1.41, -1.64, -1.37, -1.41, -0.99]` vs. Remake `[3.05, -1.83, -4.18, -3.29, -3.28, -3.28]`.

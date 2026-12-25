@@ -176,19 +176,20 @@ Open the `.mp4` with `read_file` to verify PixiJS glow/particles, DOM HUD scalin
 1. Reproduce the bug while recording `--duration 15` (or `--background --session repro` followed by `stop`).
 2. Render a crisp `--profile agent` or `human` MP4 slice trimming directly around the anomaly (`--start ... --end ...`), inspect via `read_file`, and embed/reference results in your walkthrough.
 
-### Playbook E: Original vs. Remake Physics Visual & Kinematic Comparison
-1. Discover candidate original gameplay segments (cruising, tight turns, dash/split bursts, multi-ship flocking):
+### Playbook E: Original vs. Remake Physics Visual & Digital Twin Comparison
+1. Mine clean, low-jitter original gameplay segments by physics regime:
    ```powershell
-   uv run --project tools/recorder python -m tools.recorder original list --detailed
-   uv run --project tools/recorder python -m tools.recorder original inspect 2LTLT1~F
+   uv run --project analysis python -m analysis mine-clips --regime multi_steady_far_cursor --duration 15 --top-k 5
+   uv run --project analysis python -m analysis mine-clips --regime spawn_shootback_births --duration 12 --top-k 5
    ```
-2. Render a focused `10–20s` original ground-truth clip (and optional `0.5x` slow-mo slice) + matching CSV trajectory:
+   *(Or manually inspect archived captures with `uv run --project tools/recorder python -m tools.recorder original list --detailed` and `original inspect 2LTLT1~F`.)*
+2. Generate synchronized **Original vs. Remake Digital Twin** MP4 clips (`orig.mp4`, `remake_twin.mp4`, `side_by_side.mp4`, `overlay_50.mp4`) and numeric `scorecard.json` driven by the **exact same player inputs**:
    ```powershell
-   uv run --project tools/recorder python -m tools.recorder original render 2LTLT1~F -o recordings/orig_dash.mp4 --profile agent --start 1:30 --end 1:45 --overlay-info
-   uv run --project tools/recorder python -m tools.recorder original render 2LTLT1~F -o recordings/orig_dash_slow.mp4 --profile agent --start 1:34 --end 1:39 --speed 0.5 --overlay-info
-   uv run --project tools/recorder python -m tools.recorder original export 2LTLT1~F -o recordings/orig_dash.csv --start 1:30 --end 1:45 --tracked-only --ships-only
+   uv run --project analysis python -m analysis twin --recording 2LTLT1~F --start 1:30 --end 1:45 -o recordings/twin_eval --profile agent
+   # Optional: test variable estimated arrival lag or prototype a Python flocking law
+   uv run --project analysis python -m analysis twin --recording 2LTLT1~F --start 1:30 --end 1:45 -o recordings/twin_jitter --apply-jitter --speed 0.5
    ```
-3. Capture matching remake gameplay with `record --profile agent --overlay-info` and compare **both** `.mp4` videos visually via `read_file` alongside quantitative trajectory comparisons in `analysis/`.
+3. Inspect `recordings/twin_eval/side_by_side.mp4` and `recordings/twin_eval/overlay_50.mp4` directly via multimodal `read_file` alongside `recordings/twin_eval/scorecard.json`.
 
 > [!NOTE]
 > **Original Client Visual Caveats**: Original WASM renders faithfully reproduce three client-side quirks from the archived game: (1) ships lag `~100 ms` via `INTERP_TIME = 100 ms` while bullets extrapolate forward (`vel / 40.0 * dt`), so explosions may appear ahead of lagged target ships; (2) archived packet-arrival jitter causes bullets to overshoot during network spikes; and (3) bullets fade in over `320 ms` (with `alpha / 8` head attenuation for the first `120–160 ms`), making shots appear late after firing. Cross-check exact coordinates with `original export`.

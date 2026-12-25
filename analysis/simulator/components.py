@@ -1,0 +1,534 @@
+"""
+Pluggable physics components for composable fleet simulation:
+  - SteeringComponent (RemakeSteering)
+  - PropulsionComponent (RemakePropulsion)
+  - BoostSplitComponent (RemakeBoostSplit)
+  - FlockingComponent (RemakePositionPBDFlocking, VelocityCoupledXPBDFlocking, ContinuousSpringDamperFlocking)
+  - LifecycleComponent (RemakeAddShipLifecycle)
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Protocol
+
+from .state import FleetState, HookConfig, ShipState, TickControl
+
+
+def _wrap_angle(diff: float) -> float:
+    wrapped = (diff + math.pi) % (math.pi * 2.0)
+    if wrapped < 0.0:
+        wrapped += math.pi * 2.0
+    return wrapped - math.pi
+
+
+def _clamp(value: float, lo: float, hi: float) -> float:
+    if value < lo:
+        return lo
+    if value > hi:
+        return hi
+    return value
+
+
+class SteeringComponent(Protocol):
+    def apply(self, state: FleetState, ctrl: TickControl, hook: HookConfig, is_boosting: bool) -> None: ...
+
+
+class PropulsionComponent(Protocol):
+    def apply(self, state: FleetState, hook: HookConfig, is_boosting: bool) -> None: ...
+
+
+class BoostSplitComponent(Protocol):
+    def handle_trigger(self, state: FleetState, ctrl: TickControl, hook: HookConfig) -> tuple[bool, bool]: ...
+    def step_abandoned(self, state: FleetState, hook: HookConfig) -> None: ...
+
+
+class FlockingComponent(Protocol):
+    def apply(self, state: FleetState, ctrl: TickControl, hook: HookConfig) -> None: ...
+
+
+class LifecycleComponent(Protocol):
+    def spawn_new(self, state: FleetState, count: int, hook: HookConfig) -> None: ...
+
+
+class RemakeBoostSplit:
+    """Exact mirror of boost/split activation and abandoned ship damping in `Fleet.cs` & `Ship.cs`."""
+
+    def handle_trigger(self, state: FleetState, ctrl: TickControl, hook: HookConfig) -> tuple[bool, bool]:
+        is_boosting = state.time_ms < state.boost_until
+        is_boost_initial = False
+        if state.time_ms > state.boost_cooldown_time and ctrl.boost and len(state.ships) > 1:
+            state.boost_cooldown_time = state.time_ms + int(
+                hook.boost_cooldown_time_m * len(state.ships) + hook.boost_cooldown_time_b
+            )
+            state.boost_cooldown_start = state.time_ms
+            state.boost_until = state.time_ms + hook.boost_duration
+            state.boost_until2 = state.time_ms + hook.boost_duration2
+            state.boost_start_time = state.time_ms
+            is_boost_initial = True
+
+            mx = state.fleet_center_x + ctrl.aim_target_x
+            my = state.fleet_center_y + ctrl.aim_target_y
+
+            ship_loss = int(math.floor(len(state.ships) / 2))
+            # Match C# LINQ OrderByDescending(distSq).Take(shipLoss)
+            ordered = sorted(
+                state.ships,
+                key=lambda s: (mx - s.x) ** 2 + (my - s.y) ** 2,
+                reverse=True,
+            )
+            to_abandon = set(id(s) for s in ordered[:ship_loss])
+            kept: list[ShipState] = []
+            for s in state.ships:
+                if id(s) in to_abandon:
+                    s.abandoned = True
+                    s.thrust_amount = 0.0
+                    s.mode = 0
+                    s.is_dirty = True
+                    state.abandoned_ships.append(s)
+                else:
+                    kept.append(s)
+            state.ships = kept
+
+        return is_boosting, is_boost_initial
+
+    def step_abandoned(self, state: FleetState, hook: HookConfig) -> None:
+        drag = hook.drag_abandoned
+        for s in state.abandoned_ships:
+            nvx = s.vx * drag
+            nvy = s.vy * drag
+            if nvx != s.vx or nvy != s.vy:
+                s.vx = nvx
+                s.vy = nvy
+                s.is_dirty = True
+            if s.angular_velocity != 0.0:
+                s.angular_velocity *= drag
+                if abs(s.angular_velocity) < 1e-6:
+                    s.angular_velocity = 0.0
+                s.is_dirty = True
+
+
+class RemakeSteering:
+    """Exact mirror of proximity-faded steering and unified `FleetTurnSign` in `Fleet.cs`."""
+
+    def __init__(self, max_convergence_angle: float = 0.08, fade_distance: float = 100.0) -> None:
+        self.max_convergence_angle = max_convergence_angle
+        self.fade_distance = fade_distance
+
+    def apply(self, state: FleetState, ctrl: TickControl, hook: HookConfig, is_boosting: bool) -> None:
+        ax = ctrl.aim_target_x
+        ay = ctrl.aim_target_y
+        target_len = math.hypot(ax, ay)
+        angle = math.atan2(ay, ax)
+
+        if target_len > 0.001:
+            fleet_diff = _wrap_angle(angle - state.fleet_angle)
+            if abs(fleet_diff) > 0.001:
+                state.fleet_turn_sign = 1.0 if fleet_diff >= 0.0 else -1.0
+            fleet_max_turn = hook.boost_turn_rate if is_boosting else hook.turn_rate
+            state.fleet_angle += _clamp(fleet_diff, -fleet_max_turn, fleet_max_turn)
+        elif state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y > 0.001:
+            state.fleet_angle = math.atan2(state.fleet_mom_y, state.fleet_mom_x)
+
+        mouse_x = state.fleet_center_x + ax
+        mouse_y = state.fleet_center_y + ay
+        n_ships = len(state.ships)
+        base_thrust = (
+            hook.base_thrust[n_ships] * hook.base_thrust_converter
+            if n_ships < len(hook.base_thrust)
+            else hook.base_thrust[-1] * hook.base_thrust_converter
+        )
+
+        for ship in state.ships:
+            spd = math.hypot(ship.vx, ship.vy)
+            if target_len > 0.001:
+                if ship.angle != angle:
+                    ship.angle = angle
+                    ship.is_dirty = True
+                to_mx = mouse_x - ship.x
+                to_my = mouse_y - ship.y
+                raw_ang = math.atan2(to_my, to_mx)
+                diff = _wrap_angle(raw_ang - angle)
+                dist_to_mouse = math.hypot(to_mx, to_my)
+                dyn_max = self.max_convergence_angle * _clamp(dist_to_mouse / self.fade_distance, 0.0, 1.0)
+                ship.angle_movement = angle + _clamp(diff, -dyn_max, dyn_max)
+            elif spd > 0.001:
+                ang = math.atan2(ship.vy, ship.vx)
+                if ship.angle != ang:
+                    ship.angle = ang
+                    ship.is_dirty = True
+                ship.angle_movement = ang
+
+            ship.thrust_amount = base_thrust * (1.0 - state.burden)
+            new_mode = 1 if is_boosting else 0
+            if ship.mode != new_mode:
+                ship.mode = new_mode
+                ship.is_dirty = True
+
+
+class RemakePropulsion:
+    """Exact mirror of bounded turn-rate kinematics, speed dip, 3-phase boost, and spawn ramp in `Ship.cs`."""
+
+    def apply(self, state: FleetState, hook: HookConfig, is_boosting: bool) -> None:
+        fleet_size = max(1, len(state.ships))
+        scale = hook.base_thrust_converter * hook.max_momentum_coefficient * (1.0 - state.burden)
+        v_peak = (hook.boost_peak_base - hook.boost_peak_slope * math.log(fleet_size)) * scale
+        elapsed_ms = state.time_ms - (state.boost_until - hook.boost_duration)
+        t_boost = _clamp(elapsed_ms / 40.0, 0.0, 24.0)
+        v_sustain = 0.77 * v_peak
+
+        for ship in state.ships:
+            base_cruise = ship.thrust_amount * hook.max_momentum_coefficient
+            curr_spd = math.hypot(ship.vx, ship.vy)
+            target_ang = ship.angle_movement
+            curr_ang = math.atan2(ship.vy, ship.vx) if curr_spd > 0.0001 else target_ang
+
+            angle_diff = _wrap_angle(target_ang - curr_ang)
+            if abs(angle_diff) > 2.6:
+                angle_diff = state.fleet_turn_sign * abs(angle_diff)
+
+            if is_boosting:
+                if t_boost <= 4.0:
+                    eff_speed = base_cruise + (v_peak - base_cruise) * (t_boost / 4.0)
+                    max_turn = hook.boost_turn_rate
+                elif t_boost <= 9.0:
+                    eff_speed = v_sustain
+                    max_turn = hook.boost_turn_rate
+                else:
+                    decel_prog = (t_boost - 9.0) / 15.0
+                    eff_speed = v_sustain - (v_sustain - base_cruise) * decel_prog
+                    max_turn = hook.boost_turn_rate + (hook.turn_rate - hook.boost_turn_rate) * decel_prog
+            else:
+                turn_frac = abs(angle_diff) / math.pi
+                eff_speed = base_cruise * (1.0 - hook.speed_dip * turn_frac)
+                max_turn = hook.turn_rate
+
+            if ship.spawn_ticks_remaining > 0 and hook.ship_spawn_ramp_ticks > 0:
+                ramp_ticks = hook.ship_spawn_ramp_ticks
+                step_index = ramp_ticks - ship.spawn_ticks_remaining
+                ship.spawn_ticks_remaining -= 1
+
+                base_mult = hook.ship_add_momentum_multiplier
+                catchup_peak = hook.ship_spawn_catchup_multiplier
+                spawn_mult = 1.0
+
+                if ship.spawn_ticks_remaining > 0 and ramp_ticks >= 2:
+                    active_steps = ramp_ticks - 1
+                    use_catchup = ramp_ticks >= 3 and catchup_peak > 1.0 and fleet_size > 2
+                    slow_steps = max(1, active_steps // 2) if ramp_ticks >= 3 else active_steps
+                    if step_index < slow_steps:
+                        progress = (step_index + 1) / float(slow_steps + 1)
+                        eased = progress * progress * (3.0 - 2.0 * progress)
+                        spawn_mult = base_mult + (1.0 - base_mult) * eased
+                    elif use_catchup:
+                        catchup_steps = active_steps - slow_steps
+                        u = (step_index - slow_steps + 0.5) / float(catchup_steps)
+                        spawn_mult = 1.0 + (catchup_peak - 1.0) * math.sin(math.pi * u)
+
+                eff_speed *= spawn_mult
+            elif ship.spawn_ticks_remaining > 0:
+                ship.spawn_ticks_remaining = 0
+
+            new_ang = curr_ang + _clamp(angle_diff, -max_turn, max_turn)
+            nvx = eff_speed * math.cos(new_ang)
+            nvy = eff_speed * math.sin(new_ang)
+            if nvx != ship.vx or nvy != ship.vy:
+                ship.vx = nvx
+                ship.vy = nvy
+                ship.is_dirty = True
+
+
+def _attenuate_spawn_push(
+    px: float,
+    py: float,
+    self_spawn_rem: int,
+    other_spawn_rem: int,
+    ramp_ticks: int,
+    settled_push_scale: float,
+    fwd_x: float,
+    fwd_y: float,
+) -> tuple[float, float, float]:
+    if self_spawn_rem <= 0 and other_spawn_rem <= 0:
+        return px, py, 1.0
+    if self_spawn_rem <= 0:
+        ramp_progress = _clamp(1.0 - (other_spawn_rem / float(ramp_ticks)), 0.0, 1.0) if ramp_ticks > 0 else 1.0
+        scale = ramp_progress * settled_push_scale
+        return px * scale, py * scale, scale
+    dot = px * fwd_x + py * fwd_y
+    return px - fwd_x * dot, py - fwd_y * dot, 1.0
+
+
+class RemakePositionPBDFlocking:
+    """Exact bit-faithful mirror of `Game.Engine/Core/Steering/Flocking.cs`."""
+
+    def apply(self, state: FleetState, ctrl: TickControl, hook: HookConfig) -> None:
+        ships = state.ships
+        count = len(ships)
+        if count < 2:
+            return
+        solid_d = hook.flock_solid_diameter
+        if solid_d <= 0.001:
+            return
+
+        push_stiffness = hook.flock_push_stiffness
+        coh_dist = hook.flock_cohesion_distance
+        coh_weight = hook.flock_cohesion_weight
+        iterations = max(1, hook.flock_relaxation_iterations)
+        ramp_ticks = hook.ship_spawn_ramp_ticks
+        settled_scale = hook.ship_spawn_settled_push_scale
+
+        mom_sq = state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y
+        if mom_sq > 1e-8:
+            inv = 1.0 / math.sqrt(mom_sq)
+            fwd_x = state.fleet_mom_x * inv
+            fwd_y = state.fleet_mom_y * inv
+        else:
+            fwd_x = math.cos(state.fleet_angle)
+            fwd_y = math.sin(state.fleet_angle)
+
+        mouse_x = state.fleet_center_x + ctrl.aim_target_x
+        mouse_y = state.fleet_center_y + ctrl.aim_target_y
+
+        for _ in range(iterations):
+            # Pass 1: Local cursor compaction pull
+            for s in ships:
+                if s.spawn_ticks_remaining > 0:
+                    continue
+                tmx = mouse_x - s.x
+                tmy = mouse_y - s.y
+                dsq = tmx * tmx + tmy * tmy
+                if 0.001 < dsq < 3600.0:
+                    dist = math.sqrt(dsq)
+                    pull = 0.4 * (1.0 - (dist / 60.0))
+                    s.x += (tmx / dist) * pull
+                    s.y += (tmy / dist) * pull
+                    s.is_dirty = True
+
+            # Pass 2: Soft straggler cohesion towards fleet centroid
+            if coh_weight > 0.00001 and count >= 3:
+                cx = state.fleet_center_x
+                cy = state.fleet_center_y
+                for s in ships:
+                    if s.spawn_ticks_remaining > 0:
+                        continue
+                    tcx = cx - s.x
+                    tcy = cy - s.y
+                    dsq = tcx * tcx + tcy * tcy
+                    if dsq > coh_dist * coh_dist:
+                        dist = math.sqrt(dsq)
+                        factor = (dist - coh_dist) * coh_weight
+                        s.x += (tcx / dist) * factor
+                        s.y += (tcy / dist) * factor
+                        s.is_dirty = True
+
+            # Pass 3: Pairwise Jacobi solid-disc non-penetration
+            disp_x = [0.0] * count
+            disp_y = [0.0] * count
+            weights = [0.0] * count
+
+            for i in range(count):
+                ax, ay = ships[i].x, ships[i].y
+                sa = ships[i].spawn_ticks_remaining
+                for j in range(i + 1, count):
+                    bx, by = ships[j].x, ships[j].y
+                    rx = bx - ax
+                    ry = by - ay
+                    dsq = rx * rx + ry * ry
+                    mid_x = 0.5 * (ax + bx)
+                    mid_y = 0.5 * (ay + by)
+                    d_mouse = math.hypot(mid_x - mouse_x, mid_y - mouse_y)
+                    local_scale = 0.95 + 0.05 * _clamp(d_mouse / 60.0, 0.0, 1.0)
+                    pair_d = solid_d * local_scale
+
+                    if 0.001 < dsq < pair_d * pair_d:
+                        dist = math.sqrt(dsq)
+                        overlap = pair_d - dist
+                        smooth = 1.0 - (dist / pair_d)
+                        mag = overlap * 0.5 * push_stiffness * (0.5 + 0.5 * smooth)
+                        raw_x = (rx / dist) * mag
+                        raw_y = (ry / dist) * mag
+                    elif dsq <= 0.001:
+                        ang = i * 2.39996323 + j
+                        mag = pair_d * 0.5 * push_stiffness
+                        raw_x = math.cos(ang) * mag
+                        raw_y = math.sin(ang) * mag
+                    else:
+                        continue
+
+                    sb = ships[j].spawn_ticks_remaining
+                    px_a, py_a, w_a = _attenuate_spawn_push(
+                        -raw_x, -raw_y, sa, sb, ramp_ticks, settled_scale, fwd_x, fwd_y
+                    )
+                    px_b, py_b, w_b = _attenuate_spawn_push(
+                        raw_x, raw_y, sb, sa, ramp_ticks, settled_scale, fwd_x, fwd_y
+                    )
+                    disp_x[i] += px_a
+                    disp_y[i] += py_a
+                    weights[i] += w_a
+                    disp_x[j] += px_b
+                    disp_y[j] += py_b
+                    weights[j] += w_b
+
+            for i in range(count):
+                if weights[i] > 0.001:
+                    denom = max(1.0, math.sqrt(weights[i]))
+                    ships[i].x += disp_x[i] / denom
+                    ships[i].y += disp_y[i] / denom
+                    ships[i].is_dirty = True
+
+
+class VelocityCoupledXPBDFlocking:
+    """
+    Experimental velocity-coupled XPBD flocking: resolves overlap positions then writes
+    damped correction back into velocity so `(x_k - x_{k-1}) == v_k * dt` holds identically.
+    """
+
+    def __init__(self, beta: float = 1.0, inner: RemakePositionPBDFlocking | None = None) -> None:
+        self.beta = beta
+        self._inner = inner or RemakePositionPBDFlocking()
+
+    def apply(self, state: FleetState, ctrl: TickControl, hook: HookConfig) -> None:
+        if len(state.ships) < 2:
+            return
+        pre = [(s.x, s.y) for s in state.ships]
+        self._inner.apply(state, ctrl, hook)
+        dt = float(hook.step_time if hook.step_time > 0 else 40)
+        for s, (px, py) in zip(state.ships, pre):
+            dx = (s.x - px) * self.beta
+            dy = (s.y - py) * self.beta
+            s.x = px + dx
+            s.y = py + dy
+            s.vx += dx / dt
+            s.vy += dy / dt
+            s.is_dirty = True
+
+
+class ContinuousSpringDamperFlocking:
+    """
+    Experimental continuous spring-damper swarm solver integrating Hookean repulsion,
+    relative-velocity dashpot damping, soft cohesion, and local cursor pull directly into velocity.
+    """
+
+    def __init__(
+        self,
+        k_repulse: float = 0.0020,
+        c_damp: float = 0.12,
+        k_cohesion: float = 0.00015,
+        cursor_pull: float = 0.0003,
+        cursor_radius: float = 60.0,
+    ) -> None:
+        self.k_repulse = k_repulse
+        self.c_damp = c_damp
+        self.k_cohesion = k_cohesion
+        self.cursor_pull = cursor_pull
+        self.cursor_radius = cursor_radius
+
+    def apply(self, state: FleetState, ctrl: TickControl, hook: HookConfig) -> None:
+        ships = state.ships
+        n = len(ships)
+        if n < 2:
+            return
+        dt = float(hook.step_time if hook.step_time > 0 else 40)
+        d_solid = hook.flock_solid_diameter
+        d_coh = hook.flock_cohesion_distance
+        mx = state.fleet_center_x + ctrl.aim_target_x
+        my = state.fleet_center_y + ctrl.aim_target_y
+
+        dvx = [0.0] * n
+        dvy = [0.0] * n
+
+        for i in range(n):
+            si = ships[i]
+            # Cursor pull
+            tmx = mx - si.x
+            tmy = my - si.y
+            dm = math.hypot(tmx, tmy)
+            if 0.001 < dm < self.cursor_radius:
+                gain = self.cursor_pull * (1.0 - dm / self.cursor_radius)
+                dvx[i] += (tmx / dm) * gain * dt
+                dvy[i] += (tmy / dm) * gain * dt
+
+            # Outer cohesion
+            if n >= 3 and self.k_cohesion > 0.0:
+                tcx = state.fleet_center_x - si.x
+                tcy = state.fleet_center_y - si.y
+                dc = math.hypot(tcx, tcy)
+                if dc > d_coh:
+                    gain = self.k_cohesion * (dc - d_coh)
+                    dvx[i] += (tcx / dc) * gain * dt
+                    dvy[i] += (tcy / dc) * gain * dt
+
+            for j in range(i + 1, n):
+                sj = ships[j]
+                rx = sj.x - si.x
+                ry = sj.y - si.y
+                d = math.hypot(rx, ry)
+                if d < d_solid:
+                    if d <= 0.001:
+                        ang = i * 2.39996323 + j
+                        nx, ny = math.cos(ang), math.sin(ang)
+                        overlap = d_solid
+                    else:
+                        nx, ny = rx / d, ry / d
+                        overlap = d_solid - d
+
+                    # Spring repulsion along contact normal
+                    fx = -nx * (self.k_repulse * overlap)
+                    fy = -ny * (self.k_repulse * overlap)
+                    # Dashpot damping along contact normal
+                    rvx = sj.vx - si.vx
+                    rvy = sj.vy - si.vy
+                    rel_n = rvx * nx + rvy * ny
+                    damp = self.c_damp * rel_n
+                    fx += nx * damp / dt
+                    fy += ny * damp / dt
+
+                    dvx[i] += fx * dt * 0.5
+                    dvy[i] += fy * dt * 0.5
+                    dvx[j] -= fx * dt * 0.5
+                    dvy[j] -= fy * dt * 0.5
+
+        for i in range(n):
+            ships[i].vx += dvx[i]
+            ships[i].vy += dvy[i]
+            ships[i].is_dirty = True
+
+
+class RemakeAddShipLifecycle:
+    """Exact mirror of `Fleet.AddShip()` for joining ships (`Ships.Count > 0`)."""
+
+    def spawn_new(self, state: FleetState, count: int, hook: HookConfig) -> None:
+        if count <= 0:
+            return
+        step_ms = float(hook.step_time if hook.step_time > 0 else 40)
+        for _ in range(count):
+            if not state.ships:
+                break
+            n = len(state.ships)
+            avg_x = sum(s.x for s in state.ships) / n
+            avg_y = sum(s.y for s in state.ships) / n
+            avg_vx = sum(s.vx for s in state.ships) / n
+            avg_vy = sum(s.vy for s in state.ships) / n
+            lead_x = avg_vx * (step_ms * hook.ship_spawn_forward_lead)
+            lead_y = avg_vy * (step_ms * hook.ship_spawn_forward_lead)
+            mom_sq = avg_vx * avg_vx + avg_vy * avg_vy
+            ang = math.atan2(avg_vy, avg_vx) if mom_sq > 1e-6 else state.fleet_angle
+
+            ship = ShipState(
+                ship_id=state.next_id,
+                x=avg_x + lead_x,
+                y=avg_y + lead_y,
+                orig_x=avg_x + lead_x,
+                orig_y=avg_y + lead_y,
+                vx=avg_vx * hook.ship_add_momentum_multiplier,
+                vy=avg_vy * hook.ship_add_momentum_multiplier,
+                angle=ang,
+                orig_angle=ang,
+                def_time_ms=state.time_ms,
+                spawn_ticks_remaining=hook.ship_spawn_ramp_ticks,
+                abandoned=False,
+                mode=0,
+                is_dirty=True,
+            )
+            state.next_id += 1
+            state.ships.append(ship)

@@ -1,14 +1,22 @@
 """
-Session Loader & Batch Iterators for Playback Files.
-Provides clean Python generators to iterate through recorded WebSocket packet streams.
+Session Loader & Batch Iterators for original `.playback` and `.s1rec` streams.
+Delegates low-level binary decoding to `tools.recorder.original_format`.
 """
 
-import os
+from __future__ import annotations
+
 import glob
-import struct
-from typing import Generator, List, Tuple, Optional, Dict, Any
-from .binary_reader import BinaryReader
-from .packet_parser import parse_variable_header, parse_world_update, parse_borders
+import os
+from typing import Any, Generator, List, Optional, Tuple
+
+from tools.recorder.original_format import (
+    DEFAULT_ORIGINAL_PLAYBACK_DIR,
+    OPCODE_WORLD_UPDATE,
+    _BinaryReader as BinaryReader,
+    iter_original_packets,
+    parse_variable_header,
+    parse_world_update,
+)
 
 
 def get_playback_files(
@@ -18,18 +26,7 @@ def get_playback_files(
 ) -> List[str]:
     """Returns sorted list of playback files descending by size."""
     if playback_dir is None:
-        playback_dir = os.path.abspath(
-            os.path.join(
-                os.path.dirname(__file__),
-                "..",
-                "..",
-                "reference",
-                "space1-original",
-                "server-ansible",
-                "record",
-                "playback",
-            )
-        )
+        playback_dir = str(DEFAULT_ORIGINAL_PLAYBACK_DIR)
 
     files = [
         f
@@ -45,37 +42,37 @@ def get_playback_files(
 def iterate_session_packets(
     filepath: str,
 ) -> Generator[Tuple[int, int, bytes], None, None]:
-    """
-    Iterates through binary frames in a .playback file.
-    Yields (tick_index, timestamp_ms, payload_bytes).
-    """
-    with open(filepath, "rb") as f:
-        data = f.read()
-
-    pos = 0
-    tick_index = 0
-    while pos + 12 <= len(data):
-        high, low, length = struct.unpack_from("<III", data, pos)
-        timestamp_ms = (high << 32) | low
-        payload = data[pos + 12 : pos + 12 + length]
-        pos += 12 + length
-
-        yield tick_index, timestamp_ms, payload
-        tick_index += 1
+    """Yields `(packet_index, timestamp_ms, payload_bytes)` using `tools.recorder.original_format`."""
+    for pkt in iter_original_packets(filepath):
+        yield pkt.index, pkt.timestamp_ms, pkt.payload
 
 
 def iterate_world_updates(
     filepath: str,
-) -> Generator[Tuple[int, Dict[str, Any]], None, None]:
-    """
-    Decodes and yields (tick_index, world_update_dict) for all 0x10 WorldUpdate packets in a session.
-    """
-    for tick_index, _, payload in iterate_session_packets(filepath):
+) -> Generator[Tuple[int, dict[str, Any]], None, None]:
+    """Decodes and yields `(packet_index, world_update_dict)` for all `0x10` packets."""
+    for pkt in iter_original_packets(filepath):
         try:
-            reader = BinaryReader(payload)
-            msg_type = parse_variable_header(reader)
-            if msg_type == 0x10:
-                wu = parse_world_update(reader)
-                yield tick_index, wu
+            reader = BinaryReader(pkt.payload)
+            if parse_variable_header(reader) == OPCODE_WORLD_UPDATE:
+                yield pkt.index, parse_world_update(reader)
         except Exception:
             continue
+
+
+def load_world_update_stream(
+    filepath: str,
+    max_packets: Optional[int] = None,
+) -> List[Tuple[int, dict[str, Any]]]:
+    """Loads `(arrival_timestamp_ms, world_update_dict)` pairs for clock reconstruction."""
+    out: List[Tuple[int, dict[str, Any]]] = []
+    for pkt in iter_original_packets(filepath):
+        try:
+            reader = BinaryReader(pkt.payload)
+            if parse_variable_header(reader) == OPCODE_WORLD_UPDATE:
+                out.append((pkt.timestamp_ms, parse_world_update(reader)))
+                if max_packets is not None and len(out) >= max_packets:
+                    break
+        except Exception:
+            continue
+    return out

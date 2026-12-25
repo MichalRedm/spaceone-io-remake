@@ -18,12 +18,29 @@ from scipy.optimize import minimize
 
 # Ensure analysis root is in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../")))
+from analysis.metrics.scorecard import compute_innovation_aic_bic
 from analysis.models.model_zoo import get_all_models, BaseMovementModel, wrap_angle
+
+
+def _extract_input_headings(samples: List[Dict[str, Any]], input_mode: str = "bft") -> np.ndarray:
+    """Returns normalized steering input unit vectors from `bft` (player cursor) or `dbf` (server heading)."""
+    key = "target_pos" if input_mode == "bft" else "heading"
+    vecs = []
+    for s in samples[:-1]:
+        raw = s.get(key, s.get("heading", [1.0, 0.0]))
+        vx, vy = float(raw[0]), float(raw[1])
+        norm = math.hypot(vx, vy)
+        if norm > 1e-6:
+            vecs.append([vx / norm, vy / norm])
+        else:
+            vecs.append([1.0, 0.0])
+    return np.asarray(vecs, dtype=np.float64)
 
 
 def evaluate_trajectory_metrics(
     model: BaseMovementModel,
     track: Dict[str, Any],
+    input_mode: str = "bft",
 ) -> Dict[str, float]:
     samples = track["samples"]
     n_samples = len(samples)
@@ -32,7 +49,7 @@ def evaluate_trajectory_metrics(
 
     init_pos = np.array(samples[0]["pos"], dtype=np.float64)
     init_vel = np.array(samples[0]["vel"], dtype=np.float64)
-    target_headings = np.array([s["heading"] for s in samples[:-1]], dtype=np.float64)
+    target_headings = _extract_input_headings(samples, input_mode=input_mode)
 
     true_positions = np.array([s["pos"] for s in samples], dtype=np.float64)
     true_velocities = np.array([s["vel"] for s in samples], dtype=np.float64)
@@ -82,11 +99,12 @@ def compute_dataset_loss(
     w_p: float = 1.0,
     w_v: float = 1.5,
     w_th: float = 2.0,
+    input_mode: str = "bft",
 ) -> float:
     model.set_params_from_array(param_values)
     losses = []
     for tr in tracks:
-        m = evaluate_trajectory_metrics(model, tr)
+        m = evaluate_trajectory_metrics(model, tr, input_mode=input_mode)
         loss = w_p * m["pos_rmse"] + w_v * m["vel_rmse"] + w_th * m["heading_mae"]
         losses.append(loss)
     return float(np.mean(losses))
@@ -95,6 +113,7 @@ def compute_dataset_loss(
 def tune_model(
     model: BaseMovementModel,
     train_tracks: List[Dict[str, Any]],
+    input_mode: str = "bft",
 ) -> Dict[str, Any]:
     init_params = model.get_initial_params()
     bounds = model.param_bounds
@@ -103,7 +122,7 @@ def tune_model(
     res = minimize(
         compute_dataset_loss,
         x0=init_params,
-        args=(model, train_tracks),
+        args=(model, train_tracks, 1.0, 1.5, 2.0, input_mode),
         bounds=bounds,
         method="L-BFGS-B",
         options={"maxiter": 150, "ftol": 1e-6},
@@ -123,38 +142,43 @@ def tune_model(
 def evaluate_model_on_dataset(
     model: BaseMovementModel,
     tracks: List[Dict[str, Any]],
+    input_mode: str = "bft",
 ) -> Dict[str, float]:
     pos_rmses = []
     vel_rmses = []
     heading_maes = []
     speed_maes = []
+    innovations_1step = []
 
     total_samples = 0
-    total_squared_pos_error = 0.0
 
     for tr in tracks:
-        m = evaluate_trajectory_metrics(model, tr)
+        m = evaluate_trajectory_metrics(model, tr, input_mode=input_mode)
         pos_rmses.append(m["pos_rmse"])
         vel_rmses.append(m["vel_rmse"])
         heading_maes.append(m["heading_mae"])
         speed_maes.append(m["speed_mae"])
 
-        n_pts = len(tr["samples"])
-        total_samples += n_pts
-        total_squared_pos_error += (m["pos_rmse"] ** 2) * n_pts
+        samples = tr["samples"]
+        total_samples += len(samples)
+        headings = _extract_input_headings(samples, input_mode=input_mode)
+        for t in range(len(samples) - 1):
+            p0 = np.asarray(samples[t]["pos"], dtype=np.float64)
+            v0 = np.asarray(samples[t]["vel"], dtype=np.float64)
+            v1_true = np.asarray(samples[t + 1]["vel"], dtype=np.float64)
+            _, v1_pred, _ = model.simulate_step(p0, v0, headings[t], {})
+            innovations_1step.append(v1_pred - v1_true)
 
     mean_pos_rmse = float(np.mean(pos_rmses))
     mean_vel_rmse = float(np.mean(vel_rmses))
     mean_heading_mae = float(np.mean(heading_maes))
     mean_speed_mae = float(np.mean(speed_maes))
 
-    # Overall Mean Squared Error for AIC/BIC
-    overall_mse = total_squared_pos_error / max(1, total_samples)
-    k = len(model.param_names)
-    n = max(1, total_samples)
-
-    aic = 2 * k + n * math.log(max(overall_mse, 1e-6))
-    bic = k * math.log(n) + n * math.log(max(overall_mse, 1e-6))
+    # Valid Ljung PEM AIC/BIC on 1-step teacher-forced velocity innovations (not autocorrelated positions)
+    aic, bic = compute_innovation_aic_bic(
+        np.asarray(innovations_1step, dtype=np.float64),
+        k_params=len(model.param_names),
+    )
 
     return {
         "pos_rmse": mean_pos_rmse,
@@ -170,6 +194,7 @@ def evaluate_model_on_dataset(
 def run_pipeline(
     dataset_path: str,
     output_json_path: str,
+    input_mode: str = "bft",
 ):
     with open(dataset_path, "r") as f:
         dataset = json.load(f)
@@ -193,15 +218,15 @@ def run_pipeline(
         print(f"    Free Parameters: {model.param_names} | Bounds: {model.param_bounds}")
 
         # 1. Calibrate on Single Ship (N=1)
-        tuning_info = tune_model(model, single_train)
+        tuning_info = tune_model(model, single_train, input_mode=input_mode)
         print(f"    [+] Calibrated Parameters: {tuning_info['optimal_params']}")
 
         # 2. Evaluate on Unseen Test Tracks (N=1)
-        test_metrics_n1 = evaluate_model_on_dataset(model, single_test)
-        print(f"    [+] Test (N=1)  -> Pos RMSE: {test_metrics_n1['pos_rmse']:6.2f} px | Vel RMSE: {test_metrics_n1['vel_rmse']:5.2f} px/t | Heading Err: {test_metrics_n1['heading_mae']:5.3f} rad | AIC: {test_metrics_n1['aic']:8.1f}")
+        test_metrics_n1 = evaluate_model_on_dataset(model, single_test, input_mode=input_mode)
+        print(f"    [+] Test (N=1)  -> Pos RMSE: {test_metrics_n1['pos_rmse']:6.2f} px | Vel RMSE: {test_metrics_n1['vel_rmse']:5.2f} px/t | Heading Err: {test_metrics_n1['heading_mae']:5.3f} rad | 1-Step AIC: {test_metrics_n1['aic']:8.1f}")
 
         # 3. Evaluate on Multi-Ship Test Tracks (N>=2)
-        test_metrics_multi = evaluate_model_on_dataset(model, multi_test)
+        test_metrics_multi = evaluate_model_on_dataset(model, multi_test, input_mode=input_mode)
         print(f"    [+] Test (N>=2) -> Pos RMSE: {test_metrics_multi['pos_rmse']:6.2f} px | Vel RMSE: {test_metrics_multi['vel_rmse']:5.2f} px/t | Heading Err: {test_metrics_multi['heading_mae']:5.3f} rad")
 
         benchmark_results.append({
@@ -248,8 +273,14 @@ def main():
             os.path.join(os.path.dirname(__file__), "../../datasets/movement_model_tuning_results.json")
         ),
     )
+    parser.add_argument(
+        "--input-mode",
+        choices=("bft", "dbf"),
+        default="bft",
+        help="Steering input signal: 'bft' (player cursor offset, default) or 'dbf' (server heading).",
+    )
     args = parser.parse_args()
-    run_pipeline(args.dataset, args.output)
+    run_pipeline(args.dataset, args.output, input_mode=args.input_mode)
 
 
 if __name__ == "__main__":

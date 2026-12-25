@@ -1,0 +1,174 @@
+"""Tests for Digital Twin `.s1rec` emission, replay compatibility, and clip mining."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from analysis.bridge.csharp_runner import CSharpPhysicsBridge
+from analysis.bridge.verify_parity import build_golden_scenarios
+from analysis.recorder_bridge.digital_twin import build_digital_twin_s1rec, mine_golden_clips
+from tools.recorder.format import inspect_replay, is_s1rec_file, read_replay
+from tools.recorder.original_format import DEFAULT_ORIGINAL_PLAYBACK_DIR
+
+
+def test_csharp_emit_s1rec_is_valid_replay_archive(tmp_path: Path) -> None:
+    s1rec_out = tmp_path / "csharp_twin.s1rec"
+    bridge = CSharpPhysicsBridge()
+    hook = bridge.dump_default_hook()
+    sc = build_golden_scenarios(hook)[0]
+    sc["InitialElapsedMs"] = 2000
+    sc["EmitS1RecPath"] = str(s1rec_out)
+    bridge.run_batch([sc])
+
+    assert s1rec_out.is_file()
+    assert is_s1rec_file(s1rec_out) is True
+    info = inspect_replay(s1rec_out)
+    assert info["world_view_frames"] == sc["TotalTicks"] + 1
+    assert info["duration_ms"] == 2000
+    archive = read_replay(s1rec_out)
+    assert archive.frames[0].elapsed_ms == 2000
+
+
+def test_digital_twin_builder_and_clip_miner_on_archived_playback(tmp_path: Path) -> None:
+    if not (DEFAULT_ORIGINAL_PLAYBACK_DIR / "2LTLT1~F").is_file():
+        pytest.skip("Archived recording 2LTLT1~F not present in workspace.")
+
+    clips = mine_golden_clips(regime="multi_steady_far_cursor", duration_sec=6.0, top_k=2, max_files=2)
+    assert len(clips) >= 1
+    assert clips[0]["end_sec"] > clips[0]["start_sec"]
+
+    twin_path = tmp_path / "twin_slice.s1rec"
+    sc_path = tmp_path / "scorecard.json"
+    summary = build_digital_twin_s1rec(
+        recording_id="2LTLT1~F",
+        start_sec=90.0,
+        end_sec=94.0,
+        out_s1rec=twin_path,
+        engine="csharp",
+        scorecard_out=sc_path,
+    )
+    assert twin_path.is_file()
+    assert sc_path.is_file()
+    assert is_s1rec_file(twin_path) is True
+    assert summary["scorecard"]["valid"] is True
+    assert summary["lead_in_ms"] >= 0
+    assert summary["world_scale"] > 0.0
+    assert summary["converter_to_viewport_ratio_n0"] > 0.0
+    raw_json = sc_path.read_text(encoding="utf-8")
+    parsed = json.loads(
+        raw_json,
+        parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"Non-RFC-8259 JSON token: {c}")),
+    )
+    assert parsed["lead_in_ms"] == summary["lead_in_ms"]
+    info = inspect_replay(twin_path)
+    assert info["world_view_frames"] > 10
+
+
+def test_python_digital_twin_emits_valid_s1rec(tmp_path: Path) -> None:
+    if not (DEFAULT_ORIGINAL_PLAYBACK_DIR / "2LTLT1~F").is_file():
+        pytest.skip("Archived recording 2LTLT1~F not present in workspace.")
+
+    twin_path = tmp_path / "twin_py.s1rec"
+    summary = build_digital_twin_s1rec(
+        recording_id="2LTLT1~F",
+        start_sec=90.0,
+        end_sec=92.0,
+        out_s1rec=twin_path,
+        engine="python",
+    )
+    assert twin_path.is_file()
+    assert is_s1rec_file(twin_path) is True
+    assert summary["scorecard"]["valid"] is True
+    assert inspect_replay(twin_path)["world_view_frames"] > 10
+
+
+def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Skipped `isMyFleet` packets must expand by `tick_index` diff, and stall recoveries must stay monotonic."""
+    import math
+    import analysis.recorder_bridge.digital_twin as dt_mod
+
+    fake_frames = [
+        {
+            "elapsed_ms": 500,
+            "tick_index": 10,
+            "delta_ticks": 1,
+            "estimated_lag_ms": 140.0,
+            "zoh_repeat": False,
+            "is_dashing": False,
+            "bft": (300.0, 0.0),
+            "dbf": (1.0, 0.0),
+            "ships": [
+                {"id": 1, "x": 0.0, "y": -15.0, "velX": 12.0, "velY": 0.0},
+                {"id": 2, "x": 0.0, "y": 15.0, "velX": 12.0, "velY": 0.0},
+            ],
+            "bcx": 0.0,
+            "bcy": 0.0,
+            "name": "GapTest",
+        },
+        {
+            # Simulate 2 skipped non-alive `isMyFleet` packets: tick_index jumped by 3 while raw delta_ticks=1,
+            # with stall spike `estimated_lag_ms=140.0` -> `sim_t + lag = 760ms`.
+            "elapsed_ms": 620,
+            "tick_index": 13,
+            "delta_ticks": 1,
+            "estimated_lag_ms": 140.0,
+            "zoh_repeat": False,
+            "is_dashing": False,
+            "bft": (300.0, 0.0),
+            "dbf": (1.0, 0.0),
+            "ships": [
+                {"id": 1, "x": 36.0, "y": -15.0, "velX": 12.0, "velY": 0.0},
+                {"id": 2, "x": 36.0, "y": 15.0, "velX": 12.0, "velY": 0.0},
+                {"id": 3, "x": 30.0, "y": 0.0, "velX": 10.0, "velY": 0.0},
+            ],
+            "bcx": 34.0,
+            "bcy": 0.0,
+            "name": "GapTest",
+        },
+        {
+            # Stall recovery: `estimated_lag_ms` drops 140ms -> 5ms (`660 + 5 = 665ms < 760ms` if unclamped).
+            "elapsed_ms": 660,
+            "tick_index": 14,
+            "delta_ticks": 1,
+            "estimated_lag_ms": 5.0,
+            "zoh_repeat": False,
+            "is_dashing": False,
+            "bft": (300.0, 0.0),
+            "dbf": (1.0, 0.0),
+            "ships": [
+                {"id": 1, "x": 48.0, "y": -15.0, "velX": 12.0, "velY": 0.0},
+                {"id": 2, "x": 48.0, "y": 15.0, "velX": 12.0, "velY": 0.0},
+                {"id": 3, "x": 42.0, "y": 0.0, "velX": 11.0, "velY": 0.0},
+            ],
+            "bcx": 46.0,
+            "bcy": 0.0,
+            "name": "GapTest",
+        },
+    ]
+    fake_meta = {"recording_id": "synthetic_gap", "source": "mock"}
+
+    monkeypatch.setattr(dt_mod, "resolve_original_recording", lambda _rec: tmp_path / "synthetic_gap")
+    monkeypatch.setattr(dt_mod, "_extract_my_fleet_window", lambda _p, _s, _e: (fake_frames, fake_meta))
+
+    twin_path = tmp_path / "gap_jitter_twin.s1rec"
+    summary = build_digital_twin_s1rec(
+        recording_id="synthetic_gap",
+        start_sec=0.5,
+        end_sec=0.7,
+        out_s1rec=twin_path,
+        engine="python",
+        apply_estimated_jitter=True,
+    )
+    # Total ticks must be (13 - 10) + (14 - 13) = 4 (NOT 2 from raw delta_ticks=1).
+    assert summary["ticks"] == 4
+    archive = read_replay(twin_path)
+    assert len(archive.frames) == 5
+    timestamps = [fr.elapsed_ms for fr in archive.frames]
+    assert timestamps == sorted(timestamps)
+    assert timestamps[0] == 500
+    assert math.isfinite(summary["scorecard"]["game_feel"]["rendered_60fps_rmse_mvw"])

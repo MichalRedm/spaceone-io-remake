@@ -1,0 +1,15 @@
+[project]
+name = "spaceone-analysis"
+version = "0.2.0"
+description = "Lag-aware, C#-parity-verified physics reproduction and system identification framework for Spaceone.io"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26.0",
+    "scipy>=1.12.0",
+    "pytest>=8.0.0",
+    "plotly>=5.20.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = [".."]
+testpaths = ["tests"]
