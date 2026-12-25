@@ -1,0 +1,97 @@
+"""Unit tests for composable physics simulator components and velocity-coupled flocking."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from analysis.simulator.components import (
+    ContinuousSpringDamperFlocking,
+    RemakePositionPBDFlocking,
+    VelocityCoupledXPBDFlocking,
+)
+from analysis.simulator.engine import make_remake_mirror_simulator
+from analysis.simulator.state import FleetState, HookConfig, ShipState, TickControl
+
+
+def _overlapping_pair_state(step_ms: float = 40.0) -> FleetState:
+    v = 8.4 / step_ms
+    return FleetState(
+        time_ms=1000,
+        fleet_angle=0.0,
+        fleet_turn_sign=1.0,
+        ships=[
+            ShipState(
+                ship_id=1,
+                x=0.0,
+                y=0.0,
+                orig_x=0.0,
+                orig_y=0.0,
+                vx=v,
+                vy=0.0,
+                angle=0.0,
+                angle_movement=0.0,
+                def_time_ms=1000,
+            ),
+            ShipState(
+                ship_id=2,
+                x=6.0,
+                y=2.0,
+                orig_x=6.0,
+                orig_y=2.0,
+                vx=v,
+                vy=0.0,
+                angle=0.0,
+                angle_movement=0.0,
+                def_time_ms=1000,
+            ),
+        ],
+    )
+
+
+def test_velocity_coupled_xpbd_preserves_semi_implicit_euler_invariant() -> None:
+    hook = HookConfig(flock_solid_diameter=20.0, flock_push_stiffness=0.5)
+    sim = make_remake_mirror_simulator(flocking=VelocityCoupledXPBDFlocking(beta=1.0))
+    state = _overlapping_pair_state(hook.step_time)
+    prev_pos = {s.ship_id: (s.x, s.y) for s in state.ships}
+
+    ctrl = TickControl(aim_target_x=300.0, aim_target_y=0.0)
+    nxt = sim.step(state, ctrl, hook)
+
+    # Every active ship must satisfy pos(k) - pos(k-1) == vel(k) * dt
+    for s in nxt.ships:
+        px, py = prev_pos[s.ship_id]
+        dx = s.x - px
+        dy = s.y - py
+        assert dx == pytest.approx(s.vx * hook.step_time, abs=1e-4)
+        assert dy == pytest.approx(s.vy * hook.step_time, abs=1e-4)
+
+
+def test_remake_position_pbd_exhibits_position_velocity_decoupling_on_overlap() -> None:
+    hook = HookConfig(flock_solid_diameter=20.0, flock_push_stiffness=0.5)
+    sim = make_remake_mirror_simulator(flocking=RemakePositionPBDFlocking())
+    state = _overlapping_pair_state(hook.step_time)
+    prev_pos = {s.ship_id: (s.x, s.y) for s in state.ships}
+
+    nxt = sim.step(state, TickControl(aim_target_x=300.0, aim_target_y=0.0), hook)
+    residuals = [
+        np.hypot((s.x - prev_pos[s.ship_id][0]) - s.vx * hook.step_time, (s.y - prev_pos[s.ship_id][1]) - s.vy * hook.step_time)
+        for s in nxt.ships
+    ]
+    assert max(residuals) > 0.5
+
+
+def test_continuous_spring_damper_flocking_separates_and_creates_speed_variance() -> None:
+    hook = HookConfig(flock_solid_diameter=22.0, flock_push_stiffness=0.5)
+    sim = make_remake_mirror_simulator(
+        flocking=ContinuousSpringDamperFlocking(k_repulse=0.0025, c_damp=0.15)
+    )
+    state = _overlapping_pair_state(hook.step_time)
+    d0 = np.hypot(state.ships[1].x - state.ships[0].x, state.ships[1].y - state.ships[0].y)
+
+    ctrl = TickControl(aim_target_x=300.0, aim_target_y=0.0)
+    nxt = sim.step(state, ctrl, hook)
+    d1 = np.hypot(nxt.ships[1].x - nxt.ships[0].x, nxt.ships[1].y - nxt.ships[0].y)
+    assert d1 > d0
+    speeds = [np.hypot(s.vx, s.vy) for s in nxt.ships]
+    assert abs(speeds[1] - speeds[0]) > 1e-4
