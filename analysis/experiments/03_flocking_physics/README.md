@@ -87,15 +87,26 @@ When deeper modeling and optimization are undertaken with more advanced AI model
 
 ## 6. Scripts Inventory
 
+The former flat scratch scripts (`check_orbit.py`, `custom_benchmark.py`, `local_compaction.py`, `measure_cursor_compaction.py`, `sim_compaction.py`, `sim_steering_fade.py`, `true_radius.py`) were consolidated into unified runners backed by the shared `analysis/` spine (preserved in Git history):
+
 | Script | Purpose |
 | :--- | :--- |
+| `run_flocking_dissection.py` | Semi-implicit Euler residual diagnostic (close vs. far neighbors), Katz/Lukeman anisotropic force maps, and weak-form WSINDy sparse regression. |
+| `run_flocking_benchmark.py` | Benchmarks `RemakePositionPBD`, `VelocityCoupledXPBD`, and `ContinuousSpringDamper` on the layered scorecard (Wasserstein RDF, overlap rate, speed CV, heading std, chatter). |
+| `run_spawn_shootback_analysis.py` | Compares original newborn ship velocity ringdown & longitudinal offset against headless C# `Game.Engine --physics-sim`. |
 | `measure_in_flock_velocity_variance.py` | Extracts intra-fleet heading standard deviation and 95th percentile from cruising replays. |
 | `tune_compaction_curve.py` | Measures mean neighbor distance as a function of cursor distance (identifying the 5% / 60px curve). |
-| `local_compaction.py` | Compares neighbor spacing near the cursor vs. distant fleet regions. |
-| `measure_cursor_compaction.py` | Telemetry extraction of cursor proximity metrics across multi-ship fleets. |
 | `measure_fleet_radius.py` | Analyzes fleet spatial radius scaling as a function of ship count $N$. |
-| `check_orbit.py` | Evaluates angular velocity and heading changes for ships near the cursor. |
-| `custom_benchmark.py` | Benchmarks simulated flocking metrics against recorded ground-truth telemetry. |
-| `sim_steering_fade.py` | Kinematic simulation of ship steering trajectories with various fade parameters. |
-| `sim_compaction.py` | Evaluates spatial compression dynamics under PBD relaxation. |
-| `true_radius.py` | Measures effective collision packing radius per ship from replay data. |
+| `measure_flocking.py` | Legacy multi-ship flocking summary exporter. |
+| `benchmark_flocking.py` | Legacy 25-step rollout benchmark retained for historical comparison. |
+| `generate_flocking_report.py` | Standalone HTML Chart.js report generator. |
+
+---
+
+## 7. Baseline Diagnostics Queued for Follow-Up Tuning PR
+
+Fresh baselines captured using the new framework (live `Game.Engine` untouched in this PR):
+- **Semi-implicit Euler residual (`run_flocking_dissection.py`, 4 files, 66 slices)**: `close < 26px` (`n=23,358`): `p50=1.0, p95=1.4142, p99=1.4142`; `far > 38px` (`n=6,275`): `p50=0.0, p95=1.4142, p99=1.4142` — confirms original swarm forces acted through **velocity**, not position-only PBD.
+- **WSINDy linear isotropic check (`515,135` force-map samples, `151,604` weak-form rows)**: $R^2 = 0.0061$, indicating original flocking is non-linear / anisotropic / constraint-projected rather than a simple linear spring-damper force on raw `bft`.
+- **Layered benchmark (`run_flocking_benchmark.py`, 12 slices)**: `RemakePositionPBD` hits `rdf_wasserstein = 31.274`, `overlap = 0.89%`, `speed_cv_abs_error = 0.1847`, `heading_std_abs_error = 5.267 deg`, `centroid_rmse_h10 = 41.335 orig px`, `chatter = 0.00687`.
+- **Spawn shootback (`run_spawn_shootback_analysis.py`, 165 births)**: Original `v_ratio = [0.421, 1.195, 0.914, 1.086, 0.980, 1.037]` vs. C# Remake `[0.200, 0.600, 1.151, 1.001, 1.001, 1.001]` (`spawn_long_offset_rmse = 4.504 orig px eq`, `spawn_v_ratio_rmse = 0.279`).

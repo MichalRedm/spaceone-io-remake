@@ -134,3 +134,24 @@ Future physics tuning will follow a modular, isolated sequence:
    - **Current Video-Observed Rescaling (`Hook.cs`)**: Visual comparison against original-game recordings indicates that the previous values are too slow. The remake now uses `Hook.BaseThrustConverter = 0.0024f` and `Hook.ShotThrustConverter = 0.00156f` (a uniform $1.2\times$ increase), preserving the velocity-ratio invariant $\text{ShotThrustConverter} \times 10 = \text{BaseThrustConverter} \times 6.5 = 0.0156$.
    - **Measurement Follow-up (Required)**: The discrepancy between the earlier playback-derived values and the higher video-observed speeds has not yet been explained. Re-run the velocity measurement with a validated coordinate-space, frame-timing, and viewport-scaling pipeline before treating either calibration as authoritative ground truth.
 
+---
+
+## 5. Empirical Findings Queued for Follow-Up Physics Calibration PR
+
+The following quantitative findings were uncovered during the physics reproduction framework overhaul (`analysis/`) and are deliberately **queued for a dedicated follow-up `tune/...` PR** (no live gameplay physics were changed in the framework PR):
+
+1. **Semi-Implicit Euler Proof (Velocity-Coupled Flocking in Original Spaceone.io)**:
+   - Across `114,561` close-neighbor ship frames ($d_{\min} < 26\text{ px}$) vs. `18,925` far-neighbor frames ($d_{\min} > 38\text{ px}$), the residual $\|(\mathbf{x}_k - \mathbf{x}_{k-1}) - \mathbf{v}_k\|_2$ has identical percentiles `[P50=1.000, P75=1.000, P90=1.414, P95=1.414, P99=1.414]` (strictly bounded by `int32` wire truncation $\sqrt{2}$).
+   - Live `Flocking.cs` mutates `ship.Position` without updating `ship.Momentum`. Original Spaceone.io applied every swarm interaction through **velocity**.
+   - Fresh `run_flocking_dissection.py` (`4` files, `66` slices, `515,135` force-map samples) additionally confirms raw linear isotropic WSINDy gets $R^2 = 0.0061$, proving original flocking is non-linear / anisotropic / constraint-projected rather than a simple isotropic spring-damper force.
+2. **Underdamped Velocity-Coupled Ringdown on Newborn Ship Births**:
+   - Across `1,280` clean cruising births ($N \ge 5$), newborn longitudinal velocity ratio vs. settled fleet follows `[0.348, 1.179, 0.888, 1.071, 0.979, 1.037]` (and `[0.421, 1.195, 0.914, 1.086, 0.980, 1.037]` on the 6-file / 165-birth runner subset), vs. live C# Remake `[0.200, 0.600, 1.151, 1.001, 1.001, 1.001]` (`spawn_long_offset_rmse = 4.504 orig px eq`, `spawn_v_ratio_rmse = 0.279`).
+3. **Missing Internal Swarm Velocity Dispersion**:
+   - Original cruising fleets exhibit `18.9%` in-flock speed CV and `5.46°` heading std dev (`run_flocking_benchmark.py` baseline on `RemakePositionPBD`: `speed_cv_abs_error = 0.1847`, `heading_std_abs_error = 5.267°`, `rdf_wasserstein = 31.274`).
+4. **Unscaled Spatial Radii Copied from `orig px` into Remake Space**:
+   - `60.0f` (cursor compaction radius in `Flocking.cs`) and `100.0f` (steering fade radius in `Fleet.cs`) were copied unscaled from `1920`-unit original space into `1000`-unit remake space ($\approx 31.25\text{–}37.4$ remake units, making those radii $1.6\text{–}1.9\times$ too wide).
+5. **Missing Fleet-Size Camera Zoom (`zoom(N)`) in `game.ts`**:
+   - Original Spaceone.io zooms out dynamically as fleet size $N$ grows, whereas `Game.Engine/wwwroot/src/core/game.ts` keeps `let zoom = 1000` constant across all $N$, contributing to perceived speed mismatch at larger fleet sizes.
+6. **Subtle 1-Tick Boost Activation Asymmetry (`Fleet.cs` vs. `Ship.cs`)**:
+   - Discovered by the C# $\leftrightarrow$ Python Golden-Trace Parity Gate: `Fleet.Think()` evaluates `isBoosting = World.Time < BoostUntil` *before* updating `BoostUntil` on trigger, whereas `Ship.Think()` re-evaluates it *after*, skipping `SpeedDip` on the activation tick itself.
+

@@ -6,29 +6,38 @@ This directory contains research scripts, binary telemetry decoders, simulation 
 
 ## 📂 Architecture & Tooling
 
+All physics reproduction tooling runs in an isolated `uv` environment (`analysis/pyproject.toml`):
+
+```powershell
+uv sync --project analysis
+uv run --project analysis pytest analysis/tests -v
+uv run --project analysis python -m analysis verify-parity
+uv run --project analysis python -m analysis dejitter 2LTLT1~F --max-packets 3000
+uv run --project analysis python -m analysis mine-clips --regime spawn_shootback_births --top-k 5
+uv run --project analysis python -m analysis twin --recording 2LTLT1~F --start 1:30 --end 1:45 -o recordings/twin_eval
+```
+
 ```
 analysis/
-├── core/                                        # Reusable telemetry parsers & math library
-│   ├── binary_reader.py                         # Endian & vbyte stream decoder
-│   ├── packet_parser.py                         # WorldUpdate, Fleet, Cell & Borders schema decoders
-│   ├── session_loader.py                        # Multi-file playback session iterators & batch loaders
-│   └── kinematics.py                            # C# step simulation, trajectory RMSE & loss formulation
-├── experiments/                                 # Phase-aligned reverse-engineering experiment suites
-│   ├── 01_invariants/                           # Phase 1: Physical constants & absolute time invariants
-│   │   └── bullet_lifetimes/
-│   │       ├── measure_lifetimes.py             # 41-session empirical bullet lifetime extraction pipeline
-│   │       ├── fit_models.py                    # Regressions (Linear vs Power vs Log) & C# table generator
-│   │       └── validate_viewport.py             # AOI boundary & camera distance validation
-│   └── 02_movement_models/                      # Phase 2: Single-ship motion models & trajectory tracking
-│       ├── kinematic_calibration.py             # Speed profiler across fleet sizes (cruise vs dash)
-│       ├── compare_trajectories.py              # Discrete C# simulation vs ground truth RMSE benchmark
-│       └── generate_comparison_report.py       # Interactive Plotly visualizer (paths & speed curves)
-├── datasets/                                    # Persisted datasets, metrics & HTML reports
-│   ├── bullet_lifetime_experiment_results.json  # 41-session empirical bullet lifetime dataset (27k full shots)
-│   ├── kinematic_calibration_results.json       # Empirical speeds & candidate physics presets
-│   ├── recording_vs_simulation_comparison.json  # 291-track trajectory tracking loss metrics
-│   └── kinematic_comparison_report.html         # Interactive Plotly visualizer (paths & speeds)
-└── README.md                                    # This documentation & reverse-engineering guide
+├── pyproject.toml                               # Isolated uv project (numpy, scipy, pytest, plotly)
+├── cli.py / __main__.py                         # Unified CLI (`python -m analysis`)
+├── core/                                        # Compatibility wrappers delegating to tools.recorder.original_format
+├── units/coordinate_scaler.py                   # Explicit ORIGINAL_PX <-> VIEWPORT_NORM <-> REMAKE_UNITS scaler
+├── lag/
+│   ├── clock_reconstructor.py                   # Paxson lower-convex-hull server tick & variable lag estimator
+│   └── observation_operator.py                  # int32 truncation + original 100 ms lerp / remake dead-reckoning
+├── telemetry/regime_slicer.py                   # Session-split slicer across 6 canonical physics regimes
+├── simulator/                                   # Composable Python fleet simulator mirroring World.StepAt
+├── bridge/                                      # Headless C# Game.Engine bridge & 6-scenario Golden-Trace Parity Gate
+├── metrics/scorecard.py                         # Layered scorecard (1-step AIC/BIC, W1 RDF/NN, CV, chatter, 60 FPS mVW)
+├── identification/                              # Katz/Lukeman force maps, weak-form WSINDy, two-stage optimizer
+├── recorder_bridge/digital_twin.py              # Clip miner + Digital Twin .s1rec + ffmpeg hstack/overlay comparator
+├── experiments/
+│   ├── 01_invariants/                           # Phase 1: absolute invariants (lifetimes, speeds, cooldowns, decay)
+│   ├── 02_movement_models/                      # Phase 2: movement model zoo (fixed bft inputs & innovation AIC)
+│   └── 03_flocking_physics/                     # Phase 3: unified dissection, benchmark & spawn shootback runners
+├── tests/                                       # Automated pytest suite (including C# <-> Python parity gate)
+└── verify_codebase_map.py                       # Zero-dependency stdlib path checker for codebase_map.md
 ```
 
 ---

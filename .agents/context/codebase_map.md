@@ -15,12 +15,14 @@ Do NOT perform broad regex or grep searches across these directories; they conta
 
 ## 🧭 Subsystem & Symbol Index
 
-### 1. Server Core & Physics (`Game.Engine/Core/`)
-Authoritative fixed-rate game simulation loop and entity lifecycle.
+### 1. Server Core & Physics (`Game.Engine/Core/` & `Game.Engine/Simulation/`)
+Authoritative fixed-rate game simulation loop, entity lifecycle, and deterministic headless runner.
 
 | File Path | Key Classes / Types | Responsibilities & Invariants |
 | :--- | :--- | :--- |
-| `Game.Engine/Core/World.cs` | `World` | Master simulation room; runs `FixedTick()`; manages `RBush<Body>` spatial trees (`RTreeDynamic`, `RTreeStatic`), player registrations, game mode detection (`GameMode`), and actor lifecycle. |
+| `Game.Engine/Core/World.cs` | `World` | Master simulation room; runs `Step()` / deterministic `StepAt(uint simulationTimeMs)` (optional `enableStepTimer = true`); manages `RBush<Body>` spatial trees (`RTreeDynamic`, `RTreeStatic`), player registrations, game mode detection (`GameMode`), and actor lifecycle. |
+| `Game.Engine/Simulation/PhysicsSimContracts.cs` | `SimBatchRequest`, `SimScenarioRequest`, `SimBatchResult`, `SimTickSnapshot`, `SimShipSnapshot` | Typed JSON DTO contracts for headless deterministic physics simulation via `--physics-sim`. |
+| `Game.Engine/Simulation/PhysicsSimRunner.cs` | `PhysicsSimRunner` | Executes timer-less `World.StepAt` scenarios (`--physics-sim`), dumps canonical `Hook.Default` JSON (`--dump-default-hook`), and optionally emits replayable `.s1rec` v1 archives. |
 | `Game.Engine/Core/Body.cs` | `Body` : `ISpatialData` | Fundamental physics entity; position (`Position`), momentum (`Momentum`), angle, angular velocity, size, sprite ID, dirty-tracking (`IsDirty`), and spatial bounding box (`Envelope`). |
 | `Game.Engine/Core/ActorBody.cs` | `ActorBody` : `Body, IActor` | Base class for interactive game actors; handles `Init(world)`, `Think()`, `Destroy()`, and spatial query collision triggers (`CausesCollisions`). |
 | `Game.Engine/Core/Group.cs` | `Group` | Base logical grouping for bodies (e.g. all ships belonging to one player fleet). |
@@ -171,12 +173,35 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 
 | File Path | Purpose & Responsibilities |
 | :--- | :--- |
-| `analysis/core/binary_reader.py` | Low-level binary decoding of original Spaceone `.bin` telemetry captures. |
+| `analysis/pyproject.toml` | Isolated `uv` project (`numpy`, `scipy`, `pytest`, `plotly`) for `analysis/`. |
+| `analysis/cli.py` | Unified CLI (`python -m analysis dejitter\|extract-slices\|verify-parity\|identify\|mine-clips\|twin`). |
+| `analysis/core/binary_reader.py` | Compatibility wrapper delegating to `tools.recorder.original_format._BinaryReader`. |
+| `analysis/core/packet_parser.py` | Compatibility wrapper delegating to `tools.recorder.original_format` decoders. |
+| `analysis/core/session_loader.py` | Playback iterators & `load_world_update_stream` backed by `tools.recorder.original_format`. |
 | `analysis/core/dataset_extractor.py` | Ingestion of raw recordings into structured kinematic trajectory datasets. |
-| `analysis/core/kinematics.py` | Velocity, acceleration, drag, and curvature calculations from telemetry. |
-| `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds, and shot cooldown formulas. |
-| `analysis/experiments/02_movement_models/` | Trajectory loss comparison and kinematic model parameter fitting. |
-| `analysis/experiments/03_flocking_physics/README.md` | Flocking formation dynamics, local cursor compaction, in-flock velocity variance experiments, and multi-body modeling directives. |
+| `analysis/core/kinematics.py` | Angle wrapping and trajectory RMSE utilities (legacy linear-drag helper deprecated). |
+| `analysis/units/coordinate_scaler.py` | Explicit `ORIGINAL_PX <-> VIEWPORT_NORM <-> REMAKE_UNITS` conversions & bounded `orig_camera_zoom(N)`. |
+| `analysis/lag/clock_reconstructor.py` | Paxson lower-convex-hull server tick & variable arrival-lag estimator with ZOH repeat tagging. |
+| `analysis/lag/observation_operator.py` | Wire `int32` truncation + original backward lerp (`100 ms`) & remake forward dead-reckoning models. |
+| `analysis/telemetry/regime_slicer.py` | Session-split extractor across 6 canonical regimes (`n1_cruise_turn`, `boost_split`, `multi_steady_far_cursor`, `multi_close_cursor_compaction`, `multi_hard_uturn`, `spawn_shootback_births`). |
+| `analysis/simulator/state.py` | `HookConfig` (loaded from C# `Hook.Default`), `ShipState`, `FleetState`, `TickControl`. |
+| `analysis/simulator/components.py` | Swappable `Steering`, `Propulsion`, `BoostSplit`, `Flocking` (`RemakePositionPBD`, `VelocityCoupledXPBD`, `ContinuousSpringDamper`), and `Lifecycle` components. |
+| `analysis/simulator/engine.py` | `FleetSimulator` mirroring exact `World.StepAt` lifecycle order (including 1-tick boost activation quirk). |
+| `analysis/bridge/csharp_runner.py` | Subprocess bridge executing `Game.Engine --dump-default-hook` & `--physics-sim`. |
+| `analysis/bridge/verify_parity.py` | 6-scenario Golden-Trace Parity Gate verifying C# $\leftrightarrow$ Python `< 1e-3` units. |
+| `analysis/metrics/scorecard.py` | Layered scorecard: 1-step innovation AIC/BIC, rollout horizons, Wasserstein RDF/NN/aspect, speed CV, heading std, chatter rate, phase lag, 60 FPS rendered mVW RMSE, and spawn shootback curve error. |
+| `analysis/identification/force_maps.py` | Katz/Lukeman 2D moving-frame anisotropic pairwise force maps. |
+| `analysis/identification/wsindy_flocking.py` | Weak-form sparse regression (`WSINDy` / `STRidge`) for interacting particle flocking laws. |
+| `analysis/identification/optimizer.py` | Two-stage teacher-forced + rollout parameter optimizer. |
+| `analysis/recorder_bridge/digital_twin.py` | Golden clip miner, OOB-safe Digital Twin `.s1rec` builder (C# or Python), and `ffmpeg` side-by-side / 50%-alpha overlay MP4 comparator. |
+| `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds, shot cooldowns, abandoned lifetimes, and danger zone decay. |
+| `analysis/experiments/02_movement_models/` | Trajectory tracking (`compare_trajectories.py`, fixed `bft` inputs) and model zoo tuner (`model_tuner.py`, innovation AIC/BIC). |
+| `analysis/experiments/03_flocking_physics/run_flocking_dissection.py` | Semi-implicit Euler residual test, force maps, and WSINDy dissection runner. |
+| `analysis/experiments/03_flocking_physics/run_flocking_benchmark.py` | Layered scorecard comparison of `RemakePositionPBD`, `VelocityCoupledXPBD`, and `ContinuousSpringDamper`. |
+| `analysis/experiments/03_flocking_physics/run_spawn_shootback_analysis.py` | Original newborn velocity ringdown vs. headless C# `Game.Engine` diagnostic. |
+| `analysis/experiments/03_flocking_physics/README.md` | Flocking formation dynamics, spawn shootback findings, and queued follow-up calibration notes. |
+| `analysis/tests/` | Automated `pytest` suite covering lag recovery, unit scaling, simulator invariants, C# parity, metrics/WSINDy, and Digital Twin `.s1rec` validity. |
+| `analysis/verify_codebase_map.py` | Zero-dependency stdlib validator verifying every file path in this atlas exists. |
 
 ---
 
