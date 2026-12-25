@@ -34,7 +34,7 @@ analysis/
 ├── recorder_bridge/digital_twin.py              # Clip miner + Digital Twin .s1rec + ffmpeg hstack/overlay comparator
 ├── experiments/
 │   ├── 01_invariants/                           # Phase 1: absolute invariants (lifetimes, speeds, cooldowns, decay)
-│   ├── 02_movement_models/                      # Phase 2: movement model zoo (fixed bft inputs & innovation AIC)
+│   ├── 02_movement_models/                      # Phase 2: movement model zoo (true dbf inputs & innovation AIC)
 │   └── 03_flocking_physics/                     # Phase 3: unified dissection, benchmark & spawn shootback runners
 ├── tests/                                       # Automated pytest suite (including C# <-> Python parity gate)
 └── verify_codebase_map.py                       # Zero-dependency stdlib path checker for codebase_map.md
@@ -137,7 +137,7 @@ Physics reconstruction progresses in strict isolated stages using the Hybrid Dua
 
 ### Phase 2: Core Movement Model (Model B) — IMPLEMENTED & PARITY-VERIFIED
 - Single-ship ($N=1$) straight cruise, turn, speed-dip, and 3-phase boost physics are implemented in `Game.Engine` and mirrored in `analysis/simulator/` with `< 1e-3` C# ↔ Python golden-trace parity across 6 canonical scenarios.
-- `compare_trajectories.py` and `model_tuner.py` drive rollouts from server-latched `bft` inputs (with optional `--input-mode dbf` comparison).
+- `compare_trajectories.py` and `model_tuner.py` drive rollouts from server-latched true `dbf` unit aim direction (with optional `--input-mode bft` legacy comparison; note `bft` is the `90°`-perpendicular front bar, NOT cursor offset).
 
 ### Phase 3: Fleet Swarm & Follower Dynamics — ACTIVE
 - De-jittered clock reconstruction (`analysis/lag/`), regime slicing (`analysis/telemetry/`), layered game-feel scorecards (`analysis/metrics/`), Katz/Lukeman anisotropic force maps + WSINDy identification (`analysis/identification/`), and Digital Twin side-by-side MP4 comparison (`analysis/recorder_bridge/`) are in place.

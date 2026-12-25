@@ -127,8 +127,15 @@ def compute_swarm_dynamics_metrics(
             float(np.mean(hstds)) if hstds else math.nan,
         )
 
-    o_cv, o_hstd = _stats(np.asarray(orig_velocities, dtype=np.float64))
-    s_cv, s_hstd = _stats(np.asarray(sim_velocities, dtype=np.float64))
+    o_arr = np.asarray(orig_velocities, dtype=np.float64)
+    s_arr = np.asarray(sim_velocities, dtype=np.float64)
+    o_cv, o_hstd = _stats(o_arr)
+    s_cv, s_hstd = _stats(s_arr)
+    # 2-tick moving average filters original Spaceone.io's +-2 px/tick period-2 ripple smoothed by client INTERP_TIME=100ms.
+    o_arr_2t = 0.5 * (o_arr[:-1] + o_arr[1:]) if (o_arr.ndim == 3 and o_arr.shape[0] >= 2) else np.zeros((0, 0, 2))
+    s_arr_2t = 0.5 * (s_arr[:-1] + s_arr[1:]) if (s_arr.ndim == 3 and s_arr.shape[0] >= 2) else np.zeros((0, 0, 2))
+    o_cv2, o_hstd2 = _stats(o_arr_2t)
+    s_cv2, s_hstd2 = _stats(s_arr_2t)
     return {
         "speed_cv_orig": o_cv,
         "speed_cv_sim": s_cv,
@@ -137,6 +144,14 @@ def compute_swarm_dynamics_metrics(
         "heading_std_sim_deg": s_hstd,
         "heading_std_abs_error": abs(s_hstd - o_hstd)
         if (math.isfinite(o_hstd) and math.isfinite(s_hstd))
+        else math.nan,
+        "speed_cv_orig_2tick": o_cv2,
+        "speed_cv_sim_2tick": s_cv2,
+        "speed_cv_abs_error_2tick": abs(s_cv2 - o_cv2) if (math.isfinite(o_cv2) and math.isfinite(s_cv2)) else math.nan,
+        "heading_std_orig_2tick_deg": o_hstd2,
+        "heading_std_sim_2tick_deg": s_hstd2,
+        "heading_std_abs_error_2tick_deg": abs(s_hstd2 - o_hstd2)
+        if (math.isfinite(o_hstd2) and math.isfinite(s_hstd2))
         else math.nan,
     }
 
@@ -275,7 +290,7 @@ def evaluate_scorecard(
     orig_velocities: np.ndarray,
     sim_positions: np.ndarray,
     sim_velocities: np.ndarray,
-    bft_angles: np.ndarray | None = None,
+    aim_angles: np.ndarray | None = None,
     valid_step_mask: np.ndarray | None = None,
     k_params: int = 0,
     collision_threshold: float = 20.0,
@@ -352,13 +367,13 @@ def evaluate_scorecard(
     chatter_orig = compute_angular_chatter_rate(o_ang)
     chatter_sim = compute_angular_chatter_rate(s_ang)
     phase_lag_orig = (
-        compute_turn_phase_lag_ms(bft_angles[:t_len], o_ang, tick_ms=tick_ms)
-        if bft_angles is not None and len(bft_angles) >= t_len
+        compute_turn_phase_lag_ms(aim_angles[:t_len], o_ang, tick_ms=tick_ms)
+        if aim_angles is not None and len(aim_angles) >= t_len
         else math.nan
     )
     phase_lag_sim = (
-        compute_turn_phase_lag_ms(bft_angles[:t_len], s_ang, tick_ms=tick_ms)
-        if bft_angles is not None and len(bft_angles) >= t_len
+        compute_turn_phase_lag_ms(aim_angles[:t_len], s_ang, tick_ms=tick_ms)
+        if aim_angles is not None and len(aim_angles) >= t_len
         else math.nan
     )
 
@@ -403,7 +418,7 @@ def evaluate_scorecard_variable_n(
     orig_vel_frames: list[np.ndarray],
     sim_pos_frames: list[np.ndarray],
     sim_vel_frames: list[np.ndarray],
-    bft_angles: np.ndarray | None = None,
+    aim_angles: np.ndarray | None = None,
     valid_step_mask: np.ndarray | None = None,
     k_params: int = 0,
     collision_threshold: float = 20.0,
@@ -501,16 +516,26 @@ def evaluate_scorecard_variable_n(
     else:
         v1, aic, bic = math.nan, math.nan, math.nan
 
+    def _collect_dyn_2tick(vel_list: list[np.ndarray]) -> tuple[float, float]:
+        pairs = [
+            0.5 * (vel_list[i] + vel_list[i + 1])
+            for i in range(len(vel_list) - 1)
+            if vel_list[i].shape == vel_list[i + 1].shape and vel_list[i].shape[0] >= 2
+        ]
+        return _collect_dyn(pairs)
+
     op_d, onn = _collect_dists(orig_p)
     sp_d, snn = _collect_dists(sim_p)
     o_cv_s, o_hs = _collect_dyn(orig_v)
     s_cv_s, s_hs = _collect_dyn(sim_v)
+    o_cv_2t, o_hs_2t = _collect_dyn_2tick(orig_v)
+    s_cv_2t, s_hs_2t = _collect_dyn_2tick(sim_v)
     o_ang = np.arctan2(o_cv[:, 1], o_cv[:, 0])
     s_ang = np.arctan2(s_cv[:, 1], s_cv[:, 0])
 
-    bft_aligned = (
-        np.asarray([bft_angles[i] for i in valid_indices], dtype=np.float64)
-        if bft_angles is not None and len(bft_angles) >= t_raw
+    aim_aligned = (
+        np.asarray([aim_angles[i] for i in valid_indices], dtype=np.float64)
+        if aim_angles is not None and len(aim_angles) >= t_raw
         else None
     )
 
@@ -556,15 +581,25 @@ def evaluate_scorecard_variable_n(
             "heading_std_orig_deg": o_hs,
             "heading_std_sim_deg": s_hs,
             "heading_std_abs_error": abs(s_hs - o_hs) if math.isfinite(o_hs) and math.isfinite(s_hs) else math.nan,
+            "speed_cv_orig_2tick": o_cv_2t,
+            "speed_cv_sim_2tick": s_cv_2t,
+            "speed_cv_abs_error_2tick": abs(s_cv_2t - o_cv_2t)
+            if math.isfinite(o_cv_2t) and math.isfinite(s_cv_2t)
+            else math.nan,
+            "heading_std_orig_2tick_deg": o_hs_2t,
+            "heading_std_sim_2tick_deg": s_hs_2t,
+            "heading_std_abs_error_2tick_deg": abs(s_hs_2t - o_hs_2t)
+            if math.isfinite(o_hs_2t) and math.isfinite(s_hs_2t)
+            else math.nan,
         },
         "game_feel": {
             "angular_chatter_orig": compute_angular_chatter_rate(o_ang),
             "angular_chatter_sim": compute_angular_chatter_rate(s_ang),
-            "turn_phase_lag_orig_ms": compute_turn_phase_lag_ms(bft_aligned, o_ang, tick_ms=tick_ms)
-            if bft_aligned is not None
+            "turn_phase_lag_orig_ms": compute_turn_phase_lag_ms(aim_aligned, o_ang, tick_ms=tick_ms)
+            if aim_aligned is not None
             else math.nan,
-            "turn_phase_lag_sim_ms": compute_turn_phase_lag_ms(bft_aligned, s_ang, tick_ms=tick_ms)
-            if bft_aligned is not None
+            "turn_phase_lag_sim_ms": compute_turn_phase_lag_ms(aim_aligned, s_ang, tick_ms=tick_ms)
+            if aim_aligned is not None
             else math.nan,
             "rendered_60fps_rmse_mvw": rendered_mvw,
         },

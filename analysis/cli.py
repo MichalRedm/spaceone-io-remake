@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     p_id.add_argument("--output", default=None)
 
     p_mc = sub.add_parser("mine-clips", help="Mine clean original recording clips for a given regime.")
-    p_mc.add_argument("--regime", choices=CANONICAL_REGIMES, default="multi_steady_far_cursor")
+    p_mc.add_argument("--regime", choices=CANONICAL_REGIMES, default="multi_large_cruise")
     p_mc.add_argument("--duration", type=float, default=15.0)
     p_mc.add_argument("--top-k", type=int, default=5)
     p_mc.add_argument("--max-files", type=int, default=10)
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
             by_r = extract_regime_slices(
                 s,
                 recording_id=Path(fp).name,
-                regimes=["multi_steady_far_cursor", "multi_close_cursor_compaction"],
+                regimes=["multi_small_cruise", "multi_large_cruise"],
                 max_per_regime=12,
             )
             for items in by_r.values():
@@ -121,8 +121,9 @@ def main(argv: list[str] | None = None) -> int:
                         {
                             "positions": sl.positions,
                             "velocities": sl.velocities,
-                            "bft": sl.bft,
+                            "dbf": sl.dbf,
                             "delta_ticks": sl.delta_ticks,
+                            "is_dbf_zoh_repeat": sl.is_dbf_zoh_repeat,
                         }
                     )
         fmap = compute_anisotropic_force_maps(slices)

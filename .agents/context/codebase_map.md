@@ -183,7 +183,7 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 | `analysis/units/coordinate_scaler.py` | Explicit `ORIGINAL_PX <-> VIEWPORT_NORM <-> REMAKE_UNITS` conversions & bounded `orig_camera_zoom(N)`. |
 | `analysis/lag/clock_reconstructor.py` | Paxson lower-convex-hull server tick & variable arrival-lag estimator with ZOH repeat tagging. |
 | `analysis/lag/observation_operator.py` | Wire `int32` truncation + original backward lerp (`100 ms`) & remake forward dead-reckoning models. |
-| `analysis/telemetry/regime_slicer.py` | Session-split extractor across 6 canonical regimes (`n1_cruise_turn`, `boost_split`, `multi_steady_far_cursor`, `multi_close_cursor_compaction`, `multi_hard_uturn`, `spawn_shootback_births`). |
+| `analysis/telemetry/regime_slicer.py` | Session-split extractor across 6 canonical regimes (`n1_cruise_turn`, `boost_split`, `multi_small_cruise`, `multi_large_cruise`, `multi_hard_uturn`, `spawn_shootback_births`). |
 | `analysis/simulator/state.py` | `HookConfig` (loaded from C# `Hook.Default`), `ShipState`, `FleetState`, `TickControl`. |
 | `analysis/simulator/components.py` | Swappable `Steering`, `Propulsion`, `BoostSplit`, `Flocking` (`RemakePositionPBD`, `VelocityCoupledXPBD`, `ContinuousSpringDamper`), and `Lifecycle` components. |
 | `analysis/simulator/engine.py` | `FleetSimulator` mirroring exact `World.StepAt` lifecycle order (including 1-tick boost activation quirk). |
@@ -195,7 +195,7 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 | `analysis/identification/optimizer.py` | Two-stage teacher-forced + rollout parameter optimizer. |
 | `analysis/recorder_bridge/digital_twin.py` | Golden clip miner, OOB-safe Digital Twin `.s1rec` builder (C# or Python), and `ffmpeg` side-by-side / 50%-alpha overlay MP4 comparator. |
 | `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds, shot cooldowns, abandoned lifetimes, and danger zone decay. |
-| `analysis/experiments/02_movement_models/` | Trajectory tracking (`compare_trajectories.py`, fixed `bft` inputs) and model zoo tuner (`model_tuner.py`, innovation AIC/BIC). |
+| `analysis/experiments/02_movement_models/` | Trajectory tracking (`compare_trajectories.py`, true `dbf` inputs) and model zoo tuner (`model_tuner.py`, default `dbf` inputs & innovation AIC/BIC). |
 | `analysis/experiments/03_flocking_physics/run_flocking_dissection.py` | Semi-implicit Euler residual test, force maps, and WSINDy dissection runner. |
 | `analysis/experiments/03_flocking_physics/run_flocking_benchmark.py` | Layered scorecard comparison of `RemakePositionPBD`, `VelocityCoupledXPBD`, and `ContinuousSpringDamper`. |
 | `analysis/experiments/03_flocking_physics/run_spawn_shootback_analysis.py` | Original newborn velocity ringdown vs. headless C# `Game.Engine` diagnostic. |

@@ -2,9 +2,9 @@
 Extracts clean, de-jittered, regime-isolated fleet slices across 6 canonical regimes:
   1. n1_cruise_turn
   2. boost_split
-  3. multi_steady_far_cursor
-  4. multi_close_cursor_compaction
-  5. multi_hard_uturn
+  3. multi_small_cruise (3 <= N <= 8)
+  4. multi_large_cruise (N >= 9)
+  5. multi_hard_uturn (driven by true `dbf` unit aim vector)
   6. spawn_shootback_births
 
 Always splits train/val/test by recording session file to prevent frame leakage across splits.
@@ -25,8 +25,8 @@ from analysis.lag.clock_reconstructor import DejitteredSession
 CANONICAL_REGIMES: tuple[str, ...] = (
     "n1_cruise_turn",
     "boost_split",
-    "multi_steady_far_cursor",
-    "multi_close_cursor_compaction",
+    "multi_small_cruise",
+    "multi_large_cruise",
     "multi_hard_uturn",
     "spawn_shootback_births",
 )
@@ -49,7 +49,7 @@ class RegimeSlice:
     tick_indices: list[int]
     delta_ticks: list[int]
     estimated_lag_ms: list[float]
-    is_bft_zoh_repeat: list[bool]
+    is_dbf_zoh_repeat: list[bool]
     is_dashing: list[bool]
     bft: list[list[float]]
     dbf: list[list[float]]
@@ -114,7 +114,7 @@ def _build_slice(
         tick_indices=[int(fr["tick_index"]) for fr in frames],
         delta_ticks=[int(fr["delta_ticks"]) for fr in frames],
         estimated_lag_ms=[float(fr["lag_ms"]) for fr in frames],
-        is_bft_zoh_repeat=[bool(fr["zoh"]) for fr in frames],
+        is_dbf_zoh_repeat=[bool(fr["zoh"]) for fr in frames],
         is_dashing=[bool(fr["is_dashing"]) for fr in frames],
         bft=[fr["bft"] for fr in frames],
         dbf=[fr["dbf"] for fr in frames],
@@ -227,13 +227,11 @@ def _classify_and_append(
     max_per_regime: int,
 ) -> None:
     n_ships = len(run[0]["cell_ids"])
-    bft_dists = [math.hypot(fr["bft"][0], fr["bft"][1]) for fr in run]
-    dbf_angles = [math.atan2(fr["dbf"][1], fr["dbf"][0]) for fr in run]
-    bft_angles = [math.atan2(fr["bft"][1], fr["bft"][0]) for fr in run if math.hypot(fr["bft"][0], fr["bft"][1]) > 5.0]
+    dbf_angles = [math.atan2(fr["dbf"][1], fr["dbf"][0]) for fr in run if math.hypot(fr["dbf"][0], fr["dbf"][1]) > 0.1]
     turn_total = sum(abs(_wrap_angle(dbf_angles[i + 1] - dbf_angles[i])) for i in range(len(dbf_angles) - 1))
-    max_bft_jump = (
-        max(abs(_wrap_angle(bft_angles[i + 1] - bft_angles[i])) for i in range(len(bft_angles) - 1))
-        if len(bft_angles) >= 2
+    max_dbf_jump = (
+        max(abs(_wrap_angle(dbf_angles[i + 1] - dbf_angles[i])) for i in range(len(dbf_angles) - 1))
+        if len(dbf_angles) >= 2
         else 0.0
     )
 
@@ -244,27 +242,23 @@ def _classify_and_append(
 
     if n_ships >= 3:
         if (
-            "multi_close_cursor_compaction" in wanted
-            and float(np.median(bft_dists)) < 85.0
-            and len(out["multi_close_cursor_compaction"]) < max_per_regime
-        ):
-            out["multi_close_cursor_compaction"].append(
-                _build_slice("multi_close_cursor_compaction", recording_id, fid, run)
-            )
-        elif (
             "multi_hard_uturn" in wanted
-            and (max_bft_jump >= 2.2 or turn_total >= 1.8)
+            and (max_dbf_jump >= 1.8 or turn_total >= 1.8)
             and len(out["multi_hard_uturn"]) < max_per_regime
         ):
             out["multi_hard_uturn"].append(_build_slice("multi_hard_uturn", recording_id, fid, run))
         elif (
-            "multi_steady_far_cursor" in wanted
-            and float(np.median(bft_dists)) > 140.0
-            and len(out["multi_steady_far_cursor"]) < max_per_regime
+            "multi_small_cruise" in wanted
+            and n_ships <= 8
+            and len(out["multi_small_cruise"]) < max_per_regime
         ):
-            out["multi_steady_far_cursor"].append(
-                _build_slice("multi_steady_far_cursor", recording_id, fid, run)
-            )
+            out["multi_small_cruise"].append(_build_slice("multi_small_cruise", recording_id, fid, run))
+        elif (
+            "multi_large_cruise" in wanted
+            and n_ships >= 9
+            and len(out["multi_large_cruise"]) < max_per_regime
+        ):
+            out["multi_large_cruise"].append(_build_slice("multi_large_cruise", recording_id, fid, run))
 
 
 def split_slices_by_session(

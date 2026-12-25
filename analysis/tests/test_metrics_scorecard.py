@@ -118,12 +118,12 @@ def test_wsindy_recovers_synthetic_spring_damper_under_int32_truncation() -> Non
         pos[t + 1] = p + vel[t + 1]
 
     # Apply realistic original 0x10 wire int32 truncation.
-    # Protocol semantics: packet k's `bft` drove transition (k-1) -> k, so shift by 1 tick.
+    # Protocol semantics: packet k's `dbf` drove transition (k-1) -> k, so shift by 1 tick.
     pos_q = np.trunc(pos)
     vel_q = np.trunc(vel)
     angs_shifted = np.zeros(n_steps, dtype=np.float64)
     angs_shifted[1:] = 0.6 * np.sin(np.arange(n_steps - 1) * 0.12)
-    bft = np.stack([300.0 * np.cos(angs_shifted), 300.0 * np.sin(angs_shifted)], axis=1)
+    dbf = np.stack([np.cos(angs_shifted), np.sin(angs_shifted)], axis=1)
 
     identifier = WSINDyFlockingIdentifier(window_len=11, threshold=0.05)
     res = identifier.fit(
@@ -131,7 +131,7 @@ def test_wsindy_recovers_synthetic_spring_damper_under_int32_truncation() -> Non
             {
                 "positions": pos_q,
                 "velocities": vel_q,
-                "bft": bft,
+                "dbf": dbf,
                 "v_cruise": v_cruise,
             }
         ]
@@ -139,23 +139,41 @@ def test_wsindy_recovers_synthetic_spring_damper_under_int32_truncation() -> Non
     assert res["r2"] > 0.85
     assert res["active_terms"] == ["target_vel_relax", "repulse_lin_30", "vel_align_45"]
 
-    # Verify ZOH repeat masking excludes flagged windows while retaining recovery on clean ticks.
+    # Verify optional ZOH repeat masking excludes flagged windows while retaining recovery on clean ticks.
     zoh = np.zeros(n_steps, dtype=bool)
     zoh[20:30] = True
-    res_zoh = identifier.fit(
+    identifier_zoh = WSINDyFlockingIdentifier(window_len=11, threshold=0.05, mask_zoh=True)
+    res_zoh = identifier_zoh.fit(
         [
             {
                 "positions": pos_q,
                 "velocities": vel_q,
-                "bft": bft,
+                "dbf": dbf,
                 "v_cruise": v_cruise,
-                "is_bft_zoh_repeat": zoh,
+                "is_dbf_zoh_repeat": zoh,
             }
         ]
     )
     assert 0 < res_zoh["samples"] < res["samples"]
     assert res_zoh["r2"] > 0.85
     assert res_zoh["active_terms"] == ["target_vel_relax", "repulse_lin_30", "vel_align_45"]
+
+
+def test_scorecard_2tick_smoothed_dynamics_filters_period2_ripple() -> None:
+    t_len, n_ships = 20, 4
+    orig_p = np.stack([_hex_ring_positions(28.0, n=n_ships) + np.array([t * 10.0, 0.0]) for t in range(t_len)], axis=0)
+    orig_v = np.zeros((t_len, n_ships, 2), dtype=np.float64)
+    for t in range(t_len):
+        for i in range(n_ships):
+            sign = 1.0 if ((t + i) % 2 == 0) else -1.0
+            orig_v[t, i, 0] = 10.0 + 2.0 * sign
+    sim_v = np.broadcast_to(np.array([10.0, 0.0]), orig_p.shape).copy()
+
+    sc = evaluate_scorecard(orig_p, orig_v, orig_p, sim_v)
+    assert sc["valid"] is True
+    assert sc["dynamics"]["speed_cv_orig"] > 0.15
+    assert sc["dynamics"]["speed_cv_orig_2tick"] < 0.02
+    assert sc["dynamics"]["speed_cv_abs_error_2tick"] < 0.02
 
 
 def test_scorecard_separates_open_loop_vel_from_one_step_innovations() -> None:

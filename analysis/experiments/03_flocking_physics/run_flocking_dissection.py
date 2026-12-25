@@ -36,7 +36,7 @@ def run_dissection(max_files: int = 4, max_packets: int = 4000, window_len: int 
         by_r = extract_regime_slices(
             session,
             recording_id=Path(fp).name,
-            regimes=["multi_steady_far_cursor", "multi_close_cursor_compaction"],
+            regimes=["multi_small_cruise", "multi_large_cruise"],
             max_per_regime=16,
         )
         for items in by_r.values():
@@ -45,9 +45,9 @@ def run_dissection(max_files: int = 4, max_packets: int = 4000, window_len: int 
                     {
                         "positions": sl.positions,
                         "velocities": sl.velocities,
-                        "bft": sl.bft,
+                        "dbf": sl.dbf,
                         "delta_ticks": sl.delta_ticks,
-                        "is_bft_zoh_repeat": sl.is_bft_zoh_repeat,
+                        "is_dbf_zoh_repeat": sl.is_dbf_zoh_repeat,
                     }
                 )
                 pos = np.asarray(sl.positions, dtype=np.float64)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from analysis.lag.clock_reconstructor import reconstruct_server_clock
@@ -12,8 +14,8 @@ def _make_wu(
     bullet_life: int,
     ship_x: float,
     ship_vx: float,
-    bftx: int,
-    bfty: int,
+    dbfx: float,
+    dbfy: float,
     fleet_id: int = 1,
     bullet_vx: float = 20.0,
 ) -> dict:
@@ -26,10 +28,10 @@ def _make_wu(
                 "dashTicks": 0,
                 "bcx": int(ship_x),
                 "bcy": 0,
-                "dbfx": 1.0,
-                "dbfy": 0.0,
-                "bftx": bftx,
-                "bfty": bfty,
+                "dbfx": dbfx,
+                "dbfy": dbfy,
+                "bftx": 0,
+                "bfty": 30,
                 "cells": [
                     {
                         "id": 100,
@@ -75,14 +77,14 @@ def test_reconstruct_clock_recovers_burst_stall_and_dropped_ticks() -> None:
     packets = []
     for k, j in zip(true_ticks, jitter_ms):
         arr_ms = int(1000 + k * 40 + j)
-        bftx = 200 if k in (2, 3) else 200 + k * 10
+        ang = 0.2 if k in (2, 3) else k * 0.1
         wu = _make_wu(
             bullet_x=k * 20.0,
             bullet_life=k,
             ship_x=k * 10.0,
             ship_vx=10.0,
-            bftx=bftx,
-            bfty=0,
+            dbfx=math.cos(ang),
+            dbfy=math.sin(ang),
         )
         packets.append((arr_ms, wu))
 
@@ -108,9 +110,9 @@ def test_reconstruct_clock_handles_bullet_life_countdown_and_empty_input() -> No
 
     # Original recordings can report bulletLife counting DOWN rather than UP.
     packets = [
-        (1000, _make_wu(0.0, 40, 0.0, 10.0, 100, 0)),
-        (1040, _make_wu(20.0, 39, 10.0, 10.0, 110, 0)),
-        (1082, _make_wu(60.0, 37, 30.0, 10.0, 120, 0)),
+        (1000, _make_wu(0.0, 40, 0.0, 10.0, 1.0, 0.0)),
+        (1040, _make_wu(20.0, 39, 10.0, 10.0, 0.99, 0.14)),
+        (1082, _make_wu(60.0, 37, 30.0, 10.0, 0.98, 0.20)),
     ]
     session = reconstruct_server_clock(packets, nominal_tick_ms=40.0)
     assert [p.tick_index for p in session.packets] == [0, 1, 3]
@@ -123,7 +125,7 @@ def test_reconstruct_clock_resists_long_session_clock_drift() -> None:
     packets = []
     for k in range(1200):
         arr_ms = int(round(1000.0 + k * 40.25 + (12.0 if k % 50 == 10 else 0.0)))
-        packets.append((arr_ms, _make_wu(k * 20.0, k % 30, k * 10.0, 10.0, 200, 0)))
+        packets.append((arr_ms, _make_wu(k * 20.0, k % 30, k * 10.0, 10.0, 1.0, 0.0)))
     session = reconstruct_server_clock(packets, nominal_tick_ms=40.0)
     assert session.lag_p95_ms < 40.0
     assert session.lag_max_ms < 60.0

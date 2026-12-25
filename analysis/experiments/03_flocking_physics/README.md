@@ -105,13 +105,13 @@ The former flat scratch scripts (`check_orbit.py`, `custom_benchmark.py`, `local
 
 ## 7. Baseline Diagnostics Queued for Follow-Up Tuning PR
 
-Fresh baselines captured using the new framework after Iteration 1 alignment fixes (live `Game.Engine` untouched in this PR):
-- **Semi-implicit Euler residual (`run_flocking_dissection.py`, 4 files, 66 slices)**: `close < 26px` (`n=23,358`): `p50=1.0, p95=1.4142, p99=1.4142`; `far > 38px` (`n=6,275`): `p50=0.0, p95=1.4142, p99=1.4142` — confirms original swarm forces acted through **velocity**, not position-only PBD.
-- **WSINDy linear isotropic check (`515,135` force-map samples, `84,770` ZOH-masked `bft[t+1]` weak-form rows)**: $R^2 = 0.0106$, indicating original flocking is non-linear / anisotropic / constraint-projected rather than a simple linear spring-damper force on raw `bft`.
-- **Layered benchmark (`run_flocking_benchmark.py`, 12 slices, consistent `world_scale`)**:
-  - `RemakePositionPBD`: `rdf_wasserstein = 7.622`, `overlap = 1.54%`, `speed_cv_abs_error = 0.1826`, `heading_std_abs_error = 5.230 deg`, `centroid_rmse_h10 = 30.356 orig px`, `chatter = 0.00661`.
-  - `VelocityCoupledXPBD`: `rdf_wasserstein = 10.996`, `overlap = 1.27%`, `speed_cv_abs_error = 0.1467`, `heading_std_abs_error = 9.424 deg`, `centroid_rmse_h10 = 36.514 orig px`, `chatter = 0.00800`.
-  - `ContinuousSpringDamper` (un-tuned prototype): `rdf_wasserstein = 26.961`, `overlap = 10.01%`, `speed_cv_abs_error = 0.2314`, `heading_std_abs_error = 48.240 deg`, `centroid_rmse_h10 = 41.014 orig px`, `chatter = 0.06386`.
+Fresh baselines captured using the new framework with **true unit aim vector `dbf`** (`GameNetworking.cpp:305-382` — `bft` is `BoidFrontTransversal`, strictly `+90°` perpendicular to `dbf` with length `≈ 24√N`, NOT cursor offset; note earlier `tune_compaction_curve.py` / `measure_in_flock_velocity_variance.py` scripts interpreted `|bft|` as cursor distance):
+- **Semi-implicit Euler residual (`run_flocking_dissection.py`, 4 files, 109 slices)**: `close < 26px` (`n=30,266`): `p50=1.0, p95=1.4142, p99=1.4142`; `far > 38px` (`n=7,572`): `p50=0.0, p95=1.4142, p99=1.4142` — confirms original swarm forces acted through **velocity**, not position-only PBD.
+- **WSINDy linear isotropic check (`725,271` force-map samples, `193,328` true-`dbf` weak-form rows)**: $R^2 = 0.4201$ (up from `0.0106` under perpendicular `bft`), with remaining variance driven by period-2 server velocity ripple and non-linear/constraint-projected separation.
+- **Layered benchmark (`run_flocking_benchmark.py`, 18 slices, consistent `world_scale`, 2-tick smoothed original dispersion `speed_cv = 0.0584`, `heading_std = 4.373 deg`)**:
+  - `RemakePositionPBD`: `rdf_wasserstein = 6.621`, `nn_dist_wasserstein = 3.019`, `overlap = 1.33%`, `speed_cv_sim = 0.0141` (`err_2tick = 0.0453`), `heading_std_sim = 4.078 deg` (`err_2tick = 1.129 deg`), `centroid_rmse_h10 = 17.830 orig px`, `chatter = 0.01708`.
+  - `VelocityCoupledXPBD (beta=0.6)`: `rdf_wasserstein = 7.229`, `nn_dist_wasserstein = 3.427`, `overlap = 1.81%`, `speed_cv_sim = 0.0274` (`err_2tick = 0.0305`), `heading_std_sim = 5.219 deg` (`err_2tick = 1.321 deg`), `centroid_rmse_h10 = 18.764 orig px`, `chatter = 0.01614`.
+  - `ContinuousSpringDamper` (un-tuned prototype): `rdf_wasserstein = 31.214`, `nn_dist_wasserstein = 9.726`, `overlap = 2.30%`, `speed_cv_sim = 0.1647` (`err_2tick = 0.1148`), `heading_std_sim = 27.415 deg` (`err_2tick = 27.300 deg`), `centroid_rmse_h10 = 30.126 orig px`, `chatter = 0.03070`.
 - **Spawn shootback (`run_spawn_shootback_analysis.py`, 162 clean `k = -3..+15` births)**:
   - Original `v_ratio = [0.427, 1.160, 0.912, 1.080, 0.995, 1.031]` vs. C# Remake `[0.200, 0.600, 1.151, 1.001, 1.001, 1.001]`.
   - Kinematic offset (consistent `world_scale`): original `[-5.35, -3.55, -4.13, -3.45, -3.56, -2.51]` orig px vs. Remake `[4.88, -2.93, -6.69, -5.27, -5.26, -5.26]` orig px eq (`spawn_long_offset_rmse = 4.571 orig px eq`, `spawn_v_ratio_rmse = 0.267`).

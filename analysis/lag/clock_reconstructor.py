@@ -6,7 +6,7 @@ Implements:
      deterministic server counters (`bulletLife`, `dashTicks`) and constant-velocity entities.
   2. Paxson lower-convex-hull clock fit:
        t_arr[i] = t_0 + alpha * k[i] + tau[i],  with tau[i] >= 0 and alpha ~= 40.0 ms.
-  3. Per-fleet zero-order-hold (ZOH) input repeat tagging on server-latched `(bftx, bfty)`.
+  3. Per-fleet zero-order-hold (ZOH) input repeat tagging on server-latched `(dbfx, dbfy)` unit aim direction.
 """
 
 from __future__ import annotations
@@ -47,15 +47,15 @@ class DejitteredSession:
     zoh_repeat_rate: float
 
 
-def _index_entities(wu: dict[str, Any]) -> tuple[dict[int, dict], dict[int, dict], dict[int, tuple[int, int, bool, int]]]:
+def _index_entities(wu: dict[str, Any]) -> tuple[dict[int, dict], dict[int, dict], dict[int, tuple[float, float, bool, int]]]:
     bullets: dict[int, dict] = {}
     ships: dict[int, dict] = {}
-    fleets: dict[int, tuple[int, int, bool, int]] = {}
+    fleets: dict[int, tuple[float, float, bool, int]] = {}
     for fl in wu.get("fleets", []):
         fid = int(fl.get("id", 0))
         is_dash = bool(fl.get("isDashing", False))
         dash_ticks = int(fl.get("dashTicks", 0))
-        fleets[fid] = (int(fl.get("bftx", 0)), int(fl.get("bfty", 0)), is_dash, dash_ticks)
+        fleets[fid] = (float(fl.get("dbfx", 1.0)), float(fl.get("dbfy", 0.0)), is_dash, dash_ticks)
         for cell in fl.get("cells", []):
             cid = int(cell["id"])
             if cell.get("isBullet", False):
@@ -70,8 +70,8 @@ def _infer_delta_ticks(
     curr_bullets: dict[int, dict],
     prev_ships: dict[int, dict],
     curr_ships: dict[int, dict],
-    prev_fleets: dict[int, tuple[int, int, bool, int]],
-    curr_fleets: dict[int, tuple[int, int, bool, int]],
+    prev_fleets: dict[int, tuple[float, float, bool, int]],
+    curr_fleets: dict[int, tuple[float, float, bool, int]],
     arrival_dt_ms: float,
     nominal_tick_ms: float,
 ) -> int:
@@ -247,10 +247,10 @@ def reconstruct_server_clock(
         arrival_list.append(arr_ms)
 
         pkt_zoh: dict[int, bool] = {}
-        for fid, (bftx, bfty, _, _) in cur_fleets.items():
+        for fid, (dbfx, dbfy, _, _) in cur_fleets.items():
             prv_fl = prev_fleets.get(fid)
             if prv_fl is not None:
-                is_repeat = (bftx == prv_fl[0]) and (bfty == prv_fl[1])
+                is_repeat = math.isclose(dbfx, prv_fl[0], abs_tol=1e-9) and math.isclose(dbfy, prv_fl[1], abs_tol=1e-9)
                 pkt_zoh[fid] = is_repeat
                 zoh_total += 1
                 if is_repeat:
