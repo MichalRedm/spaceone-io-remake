@@ -10,6 +10,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Numerics;
 using System.Reflection;
@@ -118,7 +119,7 @@ public static class PhysicsSimRunner
         string color = ColorFromSprite(shipSprite);
 
         var config = new GameConfiguration();
-        using var world = new World(hook, config, enableStepTimer: false);
+        var world = new World(hook, config, enableStepTimer: false);
 
         var player = new Player
         {
@@ -197,7 +198,7 @@ public static class PhysicsSimRunner
                 WriteS1RecHeader(s1RecWriter, req.Name, hook.WorldSize, fleet.ID, player.Name);
                 lastElapsedMs = WriteS1RecFrame(
                     s1RecWriter,
-                    0,
+                    req.InitialElapsedMs,
                     lastElapsedMs,
                     world,
                     fleet,
@@ -268,7 +269,15 @@ public static class PhysicsSimRunner
             {
                 Console.Error.WriteLine($"[physics-sim] Warning during player cleanup: {ex.Message}");
             }
-            Player.Players.Remove(world);
+            try
+            {
+                ((IDisposable)world).Dispose();
+            }
+            finally
+            {
+                // Remove AFTER World.Dispose(), since Dispose() calls Player.GetWorldPlayers(this).
+                Player.RemoveWorld(world);
+            }
         }
     }
 
@@ -283,6 +292,7 @@ public static class PhysicsSimRunner
                 throw new ArgumentException($"Unknown Hook override property '{kvp.Key}'.");
 
             object converted;
+            var targetType = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
             if (kvp.Value == null)
             {
                 converted = null;
@@ -291,13 +301,19 @@ public static class PhysicsSimRunner
             {
                 converted = token.ToObject(prop.PropertyType);
             }
-            else if (prop.PropertyType.IsInstanceOfType(kvp.Value))
+            else if (targetType.IsInstanceOfType(kvp.Value))
             {
                 converted = kvp.Value;
             }
+            else if (targetType.IsEnum)
+            {
+                converted = kvp.Value is string s
+                    ? Enum.Parse(targetType, s, ignoreCase: true)
+                    : Enum.ToObject(targetType, kvp.Value);
+            }
             else
             {
-                converted = Convert.ChangeType(kvp.Value, prop.PropertyType);
+                converted = Convert.ChangeType(kvp.Value, targetType, CultureInfo.InvariantCulture);
             }
 
             prop.SetValue(hook, converted);

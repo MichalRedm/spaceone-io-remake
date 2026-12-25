@@ -50,6 +50,9 @@ public sealed class SimScenarioRequest
     /// <summary>Per-tick player inputs driving transitions <c>(tick - 1) -&gt; tick</c>.</summary>
     public List<SimTickInput> Inputs { get; set; } = new();
 
+    /// <summary>Optional initial elapsed timestamp (ms) stamped onto tick 0 of emitted <c>.s1rec</c>.</summary>
+    public uint InitialElapsedMs { get; set; } = 0;
+
     /// <summary>Optional output path for emitting a replayable <c>.s1rec</c> v1 archive.</summary>
     public string EmitS1RecPath { get; set; }
 }

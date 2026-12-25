@@ -212,6 +212,19 @@ namespace Game.Engine.Core
             }
         }
 
+        /// <summary>
+        /// Thread-safely removes a disposed <see cref="World"/> entry from the static registry.
+        /// </summary>
+        public static void RemoveWorld(World world)
+        {
+            if (world == null)
+                return;
+            lock (_playersLock)
+            {
+                Players.Remove(world);
+            }
+        }
+
         public void SetInvulnerability(int duration)
         {
             if (duration == 0)
