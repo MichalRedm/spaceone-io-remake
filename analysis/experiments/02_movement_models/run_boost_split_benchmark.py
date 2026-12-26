@@ -527,7 +527,17 @@ def _eval_abandon_dispersion_csharp(
 
     out: dict[str, dict[str, float | None]] = {}
     for n_pre in (6, 9, 15, 24):
-        arr = np.array(by_n[n_pre], dtype=np.float64)
+        rows = by_n[n_pre]
+        if not rows:
+            out[f"N={n_pre}"] = {
+                "cv_4t": None,
+                "hstd_4t_deg": None,
+                "lon_std_rel": None,
+                "lat_std_rel": None,
+                "lon_lat_ratio": None,
+            }
+            continue
+        arr = np.array(rows, dtype=np.float64)
         lon_m = float(np.mean(arr[:, 2]))
         lat_m = float(np.mean(arr[:, 3]))
         out[f"N={n_pre}"] = {

@@ -20,7 +20,7 @@ Entity movement is governed by **bounded angular turn-rate kinematics with cruis
    \omega_{\text{base}}, & N \le 1 \text{ or } \omega_{\text{multi}} \le 0 \\
    \omega_{\text{base}} + (\omega_{\text{multi}} - \omega_{\text{base}}) \cdot \frac{N - 1}{(N - 1) + N_{1/2}}, & N > 1
    \end{cases}$$
-   with `TurnRate` ($\omega_{\text{base}} = 0.150\text{ rad/tick}$), `TurnRateMulti` ($\omega_{\text{multi}} = 0.315\text{ rad/tick}$), and `TurnRateRampHalfN` ($N_{1/2} = 1.5$), giving $N=1: 0.150$, $N=2: 0.216$, $N=6: 0.277$, $N=20: 0.303\text{ rad/tick}$. During boost, $\omega_{\max, \text{boost}} = 0.0497\text{ rad/tick}$ ($\approx 2.85^\circ\text{/tick} = 71.2^\circ\text{/s}$), linearly interpolating back to $\omega_{\max}(N)$ in Phase 3.
+   with `TurnRate` ($\omega_{\text{base}} = 0.150\text{ rad/tick}$), `TurnRateMulti` ($\omega_{\text{multi}} = 0.315\text{ rad/tick}$), and `TurnRateRampHalfN` ($N_{1/2} = 1.5$), giving $N=1: 0.150$, $N=2: 0.216$, $N=6: 0.277$, $N=20: 0.303\text{ rad/tick}$. During boost, `Hook.CalculateBoostTurnRate(N)` ramps smoothly from `BoostTurnRate` ($0.040\text{ rad/tick}$ at $N=1$) toward `BoostTurnRateMulti` ($0.084\text{ rad/tick}$) with half-point `TurnRateRampHalfN` ($1.5$), linearly interpolating back to $\omega_{\max}(N)$ in Phase 3.
 
 3. **Cruise Speed & Dynamic Speed Attenuation**:
    $$s_{t+1} = V_{\text{cruise}}(N) \cdot \left(1.0 - c_{\text{dip}} \cdot \frac{|\Delta\theta_t|}{\pi}\right)$$
@@ -73,7 +73,7 @@ Extracted from over **3.8M ship frames**, **413k food orbs**, and **112k laser s
 | **20** | $8.53$ | $213.3$ | $325.0$ | $8.498$ |
 
 ### Projectile Velocity, Lifespan & Cooldown
-- **Empirical Velocity Scaling**: Bullets follow a power-law relationship $V_{\text{bullet}}(N) = 49.12 \cdot N^{-0.2633}$ (rescaled from legacy $41.00$ by $0.00156 / 0.0013021 = 1.198065\times$ to preserve Remake-unit bullet speeds under unity viewport converters until the boost/split PR).
+- **Empirical Velocity Scaling**: Bullets follow a power-law relationship $V_{\text{bullet}}(N) = 49.12 \cdot N^{-0.2633}$ (rescaled from legacy $41.00$ by $0.00156 / 0.0013021 = 1.198065\times$ to preserve Remake-unit bullet speeds under unity viewport converters; bullet speed retuning remains an optional follow-up).
 - **Speed Ratio Model**: $R(N) = \frac{V_{\text{bullet}}(N)}{V_{\text{ship}}(N)} \approx 2.3\times - 3.0\times$ across fleet sizes.
 - **Unity Viewport Scale Factor Invariant (PR 5)**: `Hook.BaseThrustConverter = 0.0020032f` and `Hook.ShotThrustConverter = 0.0013021f` guarantee $\text{ShotThrustConverter} \times 10 \approx \text{BaseThrustConverter} \times 6.5 = 0.013021$ and $\text{BaseThrustConverter} \times 6.5 \times 40 = 0.520832 \approx 1000 / 1920$ (converter-to-viewport ratio `0.999997`).
 - **Lifespan**: Empirical sublinear table `Hook.BulletLifeTable[N]` ($N=1: 1560\text{ ms}, N=3: 1840\text{ ms}, N=10: 2240\text{ ms}, N=20: 2640\text{ ms}, N=45: 3040\text{ ms}$), with linear regression fallback $\tau_{\text{life}} = \text{BulletLifeB} + \text{BulletLifeM} \cdot N = 1985\text{ ms} + 25\text{ ms} \cdot N$.
@@ -144,7 +144,7 @@ Future physics tuning will follow a modular, isolated sequence:
    - **Collision Rate**: Reduced from $66.9\%$ (baseline) and $29.0\%$ (angular Boids) down to $3.2\%$ in 25-step turning rollouts (`analysis/datasets/flocking_model_benchmark_results.json`).
 4. **Phase 4: Global Game Pacing & Viewport Alignment (Resolved in PR 5)**:
    - **Why the Previous $1.20\times$ Discrepancy Occurred**: The legacy `BaseThrust[N]` table (`13.60 * N^(-0.205)`) was ~6% low at `N=1` and ~16–20% low for `N=2..30`, which caused Phase 4 to bump `BaseThrustConverter` `0.0020 → 0.0024` (making `N=1` `+13.4%` too fast at `212.2` vs `187.1 mVW/s` and splitting velocity vs. spatial scale by `1.198×`).
-   - **Unity Calibration (`Hook.cs`)**: PR 5 refits `BaseThrust[1..100]` to unbiased `|dx|/5` straight cruise across 17 archived recordings (`[1]=14.430f, [2]=14.190f, [3]=13.000f`, `[n]=19.2263*(n+1.70)^(-0.2653)` for `n=4..100`) and sets `BaseThrustConverter = 0.0020032f` and `ShotThrustConverter = 0.0013021f` (unity ratio `0.999997`). `ShotThrust[0..100]` (+ `49.12f` fallback) and `BoostPeakBase`/`BoostPeakSlope` (`48.07f`/`5.99f`) were rescaled by `1.198×` to keep Remake-unit bullet and boost speeds unchanged until the dedicated boost/split PR.
+   - **Unity Calibration (`Hook.cs`)**: PR 5 refits `BaseThrust[1..100]` to unbiased `|dx|/5` straight cruise across 17 archived recordings (`[1]=14.430f, [2]=14.190f, [3]=13.000f`, `[n]=19.2263*(n+1.70)^(-0.2653)` for `n=4..100`) and sets `BaseThrustConverter = 0.0020032f` and `ShotThrustConverter = 0.0013021f` (unity ratio `0.999997`). `ShotThrust[0..100]` (+ `49.12f` fallback) and the historical pre-PR-7 `BoostPeakBase`/`BoostPeakSlope` (`48.07f`/`5.99f`) were rescaled by `1.198×` to keep Remake-unit bullet and boost speeds unchanged (boost curves were subsequently calibrated in PR 7).
 
 ---
 
