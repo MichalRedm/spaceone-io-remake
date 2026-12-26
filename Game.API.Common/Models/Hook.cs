@@ -385,10 +385,16 @@ namespace Game.API.Common.Models
             return (13 + n - (n + 4) / 10) * (StepTime > 0 ? StepTime : 40);
         }
 
+        /// <summary>
+        /// Computes the fleet-size-dependent cruise turn rate (rad/tick), smoothly ramping
+        /// from <see cref="TurnRate"/> at N=1 toward <see cref="TurnRateMulti"/> with half-point <see cref="TurnRateRampHalfN"/>.
+        /// </summary>
         public float CalculateTurnRate(int shipCount)
         {
             float baseRate = float.IsFinite(TurnRate) ? TurnRate : 0.150f;
             if (shipCount <= 1 || !float.IsFinite(TurnRateMulti) || TurnRateMulti <= 0f)
+                return baseRate;
+            if (float.IsPositiveInfinity(TurnRateRampHalfN))
                 return baseRate;
             float halfN = float.IsFinite(TurnRateRampHalfN) && TurnRateRampHalfN > 0f ? TurnRateRampHalfN : 0f;
             if (halfN <= 0f)

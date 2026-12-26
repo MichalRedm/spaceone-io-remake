@@ -423,7 +423,7 @@ namespace Game.Engine.Core
                     ship.AngleMovement = MathF.Atan2(ship.Momentum.Y, ship.Momentum.X);
                 }
 
-                int baseThrustIdx = BaseThrust != null && BaseThrust.Length > 0
+                int baseThrustIdx = BaseThrust != null && BaseThrust.Length > 1
                     ? Math.Clamp(Ships.Count, 1, BaseThrust.Length - 1)
                     : 0;
                 float baseThrust = BaseThrust != null && BaseThrust.Length > 0

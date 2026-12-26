@@ -5,6 +5,9 @@ against pre-PR-5 legacy Hook overrides on archived Spaceone.io recordings:
   1. Unbiased `|dx|/5` straight-cruise equilibrium speed across fleet sizes N=1..30+
   2. Out-of-sample (split by recording) 15-tick turning rollout error (H15)
      across N=1, N=2..4, N=5..10, and N=11+ buckets.
+     Note: turning rollouts scale world coordinates using each config's own
+     `btc * mmc * step_ms` (matching `digital_twin.py`), isolating turn-rate and
+     speed-dip curve shape from the legacy 1.198x viewport velocity inflation.
 """
 
 from __future__ import annotations

@@ -297,6 +297,9 @@ def test_calculate_turn_rate_ramps_from_n1_to_multi_and_handles_legacy_override(
     nan_hook = HookConfig(turn_rate=float("nan"), turn_rate_multi=float("nan"))
     assert nan_hook.calculate_turn_rate(5) == pytest.approx(0.150, abs=1e-6)
 
+    inf_half_hook = HookConfig(turn_rate=0.150, turn_rate_multi=0.315, turn_rate_ramp_half_n=float("inf"))
+    assert inf_half_hook.calculate_turn_rate(10) == pytest.approx(0.150, abs=1e-6)
+
 
 def test_nonfinite_flock_velocity_coupling_and_spawn_mult_clamped_safely() -> None:
     bad_hook = HookConfig(

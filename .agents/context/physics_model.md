@@ -32,7 +32,7 @@ Entity movement is governed by **bounded angular turn-rate kinematics with cruis
    $$s(t, N) = \begin{cases}
    V_{\text{cruise}}(N) + \left(V_{\text{peak}}(N) - V_{\text{cruise}}(N)\right) \cdot \left(\frac{t}{4}\right), & 0 \le t \le 4 \quad (0 - 160\text{ ms, Surge Ramp}) \\
    0.77 \cdot V_{\text{peak}}(N), & 5 \le t \le 9 \quad (200 - 360\text{ ms, Sustained Burn}) \\
-   0.77 \cdot V_{\text{peak}}(N) - \left(0.77 \cdot V_{\text{peak}}(N) - 0.5 \cdot V_{\text{cruise}}(N)\right) \cdot \left(\frac{t - 9}{15}\right), & 10 \le t \le 24 \quad (400 - 1000\text{ ms, Deceleration})
+   0.77 \cdot V_{\text{peak}}(N) - \left(0.77 \cdot V_{\text{peak}}(N) - V_{\text{cruise}}(N)\right) \cdot \left(\frac{t - 9}{15}\right), & 10 \le t \le 24 \quad (400 - 1000\text{ ms, Deceleration})
    \end{cases}$$
 
    - **Client Visual Synchronization (`renderedObject.ts`, `ship.ts`, `emitters.json`)**:
@@ -58,14 +58,15 @@ Extracted from over **3.8M ship frames**, **413k food orbs**, and **112k laser s
 - **Physical Radiuses**: Ship hitbox radius $r_{\text{ship}} = 20\text{ units}$, Bullet radius $r_{\text{bullet}} = 30\text{ units}$, Food radius $r_{\text{food}} = 10\text{ units}$.
 
 ### Measured Velocity Profile vs. Fleet Size ($N$)
+*(PR 5 `BaseThrust[N]` values below; historical pre-PR-5 values were `13.600, 11.799, 10.857, 9.778, 8.483, 7.359`.)*
 | Fleet Size $N$ | Empirical Cruise ($px/\text{tick}$) | World Speed ($px/\text{s}$) | Dash Speed ($px/\text{s}$) | `BaseThrust[N]` Table Value |
 | :--- | :--- | :--- | :--- | :--- |
-| **1** | $13.60$ | $340.0$ | $642.7$ | $13.600$ |
-| **2** | $13.04$ | $326.0$ | $549.4$ | $11.799$ |
-| **3** | $12.04$ | $301.0$ | $509.9$ | $10.857$ |
-| **5** | $11.31$ | $282.8$ | $500.0$ | $9.778$ |
-| **10** | $10.00$ | $250.0$ | $403.1$ | $8.483$ |
-| **20** | $9.22$ | $230.5$ | $325.0$ | $7.359$ |
+| **1** | $14.37$ | $359.3$ | $642.7$ | $14.430$ |
+| **2** | $13.81$ | $345.3$ | $549.4$ | $14.190$ |
+| **3** | $12.98$ | $324.5$ | $509.9$ | $13.000$ |
+| **5** | $11.56$ | $289.0$ | $500.0$ | $11.607$ |
+| **10** | $9.93$ | $248.3$ | $403.1$ | $10.012$ |
+| **20** | $8.53$ | $213.3$ | $325.0$ | $8.498$ |
 
 ### Projectile Velocity, Lifespan & Cooldown
 - **Empirical Velocity Scaling**: Bullets follow a power-law relationship $V_{\text{bullet}}(N) = 49.12 \cdot N^{-0.2633}$ (rescaled from legacy $41.00$ by $0.00156 / 0.0013021 = 1.198065\times$ to preserve Remake-unit bullet speeds under unity viewport converters until the boost/split PR).

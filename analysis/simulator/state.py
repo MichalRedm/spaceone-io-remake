@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
@@ -69,10 +70,10 @@ class HookConfig:
 
     def calculate_turn_rate(self, ship_count: int) -> float:
         """Exact mirror of `Hook.CalculateTurnRate(int shipCount)`."""
-        import math
-
         base_rate = float(self.turn_rate) if math.isfinite(self.turn_rate) else 0.150
         if ship_count <= 1 or not math.isfinite(self.turn_rate_multi) or self.turn_rate_multi <= 0.0:
+            return base_rate
+        if math.isinf(self.turn_rate_ramp_half_n) and self.turn_rate_ramp_half_n > 0.0:
             return base_rate
         half_n = float(self.turn_rate_ramp_half_n) if (math.isfinite(self.turn_rate_ramp_half_n) and self.turn_rate_ramp_half_n > 0.0) else 0.0
         if half_n <= 0.0:
