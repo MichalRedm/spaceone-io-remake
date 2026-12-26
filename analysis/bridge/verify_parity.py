@@ -1,6 +1,6 @@
 """
 Golden-Trace Parity Gate comparing headless C# `Game.Engine --physics-sim` against Python
-`make_remake_mirror_simulator()` across 6 canonical multi-ship scenarios.
+`make_remake_mirror_simulator()` across 9 canonical multi-ship scenarios.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def _make_grid_ships(n: int, spacing: float, vx: float, vy: float, angle: float)
 
 
 def build_golden_scenarios(default_hook: dict[str, Any]) -> list[dict[str, Any]]:
-    """Constructs 6 deterministic parity scenarios exercising every major engine branch."""
+    """Constructs 9 deterministic parity scenarios exercising every major engine branch."""
     base_thrust = default_hook["BaseThrust"]
     btc = float(default_hook["BaseThrustConverter"])
     mmc = float(default_hook["MaxMomentumCoefficient"])
@@ -129,6 +129,34 @@ def build_golden_scenarios(default_hook: dict[str, Any]) -> list[dict[str, Any]]
                 for t in range(25)
             ],
         },
+        {
+            "Name": "n6_overlapping_boost_split_fractional_coupling",
+            "HookOverrides": {
+                "AbandonNoiseVelocity": 0.0,
+                "AbandonNoiseRotation": 0.0,
+                "FlockVelocityCoupling": 0.5,
+            },
+            "TotalTicks": 30,
+            "FleetAngle": 0.0,
+            "FleetTurnSign": 1.0,
+            "InitialShips": _make_grid_ships(6, 12.0, v6, 0.0, 0.0),
+            "Inputs": [
+                {"Tick": t, "AimTargetX": 300.0, "AimTargetY": 20.0 * math.sin(t * 0.2), "Boost": (t == 5)}
+                for t in range(30)
+            ],
+        },
+        {
+            "Name": "n1_to_n2_spawn_collinear_ringdown",
+            "HookOverrides": {},
+            "TotalTicks": 20,
+            "FleetAngle": 0.0,
+            "FleetTurnSign": 1.0,
+            "InitialShips": _make_grid_ships(1, 0.0, v1, 0.0, 0.0),
+            "Inputs": [
+                {"Tick": t, "AimTargetX": 300.0, "AimTargetY": 0.0, "AddShips": 1 if t == 2 else 0}
+                for t in range(20)
+            ],
+        },
     ]
 
 
@@ -199,7 +227,7 @@ def run_golden_parity_suite(
     tolerance: float = 1e-3,
     bridge: CSharpPhysicsBridge | None = None,
 ) -> dict[str, Any]:
-    """Executes all 6 golden traces in both C# and Python and compares tick-by-tick state."""
+    """Executes all 9 golden traces in both C# and Python and compares tick-by-tick state."""
     runner = bridge or CSharpPhysicsBridge()
     default_hook = runner.dump_default_hook()
     scenarios = build_golden_scenarios(default_hook)

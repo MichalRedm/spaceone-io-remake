@@ -43,13 +43,12 @@ Data extracted from 41 binary playback sessions (`reference/space1-original/serv
 ### B. Proximity-Faded Steering (`Fleet.cs`, `Hook.cs`)
 - `Fleet.Think()` reads `Hook.FlockMaxConvergenceAngle` (`0.08f` rad) and `Hook.FlockSteeringFadeRadius` (`62.5f` remake units, scaled from `100 orig px`) to smoothly fade angular convergence to zero near the cursor.
 
-### C. Spawn Shootback, Dead-Reckoning Lead & Lateral PBD Isolation (`Hook.cs`, `Fleet.cs`, `Ship.cs`, `Flocking.cs`)
-- Verified across `23` original playback recordings (`120` unclipped true new-ID births, `100` cruising births in `reference/space1-original/server-ansible/record/playback/*`), newborn ships spawn at the exact arithmetic centroid of the existing fleet (`prev_centroid`, `epn_d = 0.61–0.99 px`, zero random box jitter `epn_l = +0.11 px`) and advance tick `0` at reduced speed (`v_ratio ≈ 0.09–0.28x`).
-- Because the original client linearly interpolates settled ships (`m_fOld -> m_fNew`) while initializing newborns at `m_fOld = m_fNew = pos(0)`, newborns first appear dead center (`+1.6` to `+2.8 px` at remake `0.62x` scale) and sweep smoothly backward to `-4.5 px` (`N=5..10`) / `-2.6 px` (`N=11+`) inside the flock. Because the remake client forward dead-reckons all entities (`OriginalPosition + Momentum * timeShift`), spawning at `avgPosition` with slow momentum caused newborns to first appear behind the flock center.
-- **Remake Implementation**:
-  - `Fleet.AddShip()` spawns joining ships (`Ships.Count > 0`) with **zero random jitter** (`ShipAddRadius` remains used only for initial `Ships.Count == 0` spawns) at `avgPosition + avgMomentum * (stepTimeMs * Hook.ShipSpawnForwardLead)` (`stepTimeMs = Hook.StepTime > 0 ? Hook.StepTime : 40f`, `Hook.ShipSpawnForwardLead = 0.50f`), initial `Momentum = avgMomentum * Hook.ShipAddMomentumMultiplier` (`0.20f`), wrapped heading `MathF.Atan2(avgMomentum.Y, avgMomentum.X)`, and `SpawnTicksRemaining = Hook.ShipSpawnRampTicks` (`3` ticks / `120 ms`). This reduces rendered trajectory RMSE vs. original playbacks from `4.3–6.1 px` down to `0.75–2.23 px`.
-  - `Ship.Think()` advances remaining ramp ticks without repeating tick 0 (`progress = (stepIndex + 1) / (slowSteps + 1)` -> `0.60x` slowdown step, then `Hook.ShipSpawnCatchupMultiplier` `1.15f` catch-up for `Fleet.Ships.Count > 2` or `1.00f` for `N <= 2`, then `1.00f`), dipping smoothly inside the flock (peak lag `-5.61 px`, settled `-4.53 px` in `N=5->6 far`, `rk = 0.40`, `0%` backmost for `N >= 3`).
-  - `Flocking.Relaxation` isolates spawning ships (`SpawnTicksRemaining > 0`) by skipping Pass 1/Pass 2 pulls on newborns, scaling pairwise PBD push/weight onto settled ships by `Hook.ShipSpawnSettledPushScale` (`0.0f` by default), and stripping longitudinal projection along `FleetMomentum` on newborns so overlap resolution spreads ships strictly laterally.
+### C. Spawn Shootback, Exponential EMA Ringdown & Lateral PBD Isolation (`Hook.cs`, `Fleet.cs`, `Ship.cs`, `Flocking.cs`)
+- Direct inspection of `reference/space1-original/client/wasm-src/Cell.cpp` (`INTERP_TIME = 100 ms`, recursive EMA) plus `950` clean cruising births (`10` recordings) shows settled original ships visually trail wire coordinates by `2.5` ticks while newborns initialize at `m_fOld = m_fNew = pos(0)` (`0 ms` lag). On screen, newborns appear in the front half (`+12.37 mVW` at `N=2`, `+11.82` at `N=3..5`, `+10.37` at `N=6..10`, `+8.94` at `N=11+`), hold for 1 tick (`v_rend = 0.0x`), and sweep smoothly back along $1 - 0.56^k$ into an interior pocket (`-1.5` to `-3.0 mVW`; `-6.88 mVW` at `N=2`).
+- **Remake Implementation (PR 4)**:
+  - `Fleet.AddShip()` spawns joining ships (`Ships.Count > 0`) with **zero random jitter** (`ShipAddRadius` remains used only for initial `Ships.Count == 0` spawns) at `avgPosition + avgMomentum * (stepTimeMs * Hook.ShipSpawnForwardLead)` (`Hook.ShipSpawnForwardLead = 1.70f`), initial `Momentum = avgMomentum * Hook.ShipAddMomentumMultiplier` (`0.05f`), wrapped heading `MathF.Atan2(avgMomentum.Y, avgMomentum.X)`, and `SpawnTicksRemaining = Hook.ShipSpawnRampTicks` (`7` ticks / `280 ms`). Inputs are sanitized for finite/non-negative values.
+  - `Ship.Think()` applies the exponential EMA ramp `1 - (1 - baseMultiplier) * Pow(ShipSpawnRampDecay, stepIndex + 1)` (`Hook.ShipSpawnRampDecay = 0.56f`; falls back to the legacy 2-phase smoothstep + `ShipSpawnCatchupMultiplier` curve when `ShipSpawnRampDecay <= 0` or `>= 1`), floors the velocity-coupled flock impulse cap at `baseCruiseSpeed` while spawning (`wasSpawning`), and sanitizes `FlockVelocityCoupling`, `FlockVelocityDamping`, and `FlockMaxImpulseRatio` (including `NaN` clamp protection).
+  - `Flocking.Relaxation` isolates spawning ships (`SpawnTicksRemaining > 0`) by skipping Pass 1/Pass 2 pulls on newborns, scaling pairwise PBD push/weight onto settled ships by `Hook.ShipSpawnSettledPushScale` (`0.0f` by default), stripping longitudinal projection along `FleetMomentum` on newborns, and applying a deterministic anti-symmetric perpendicular tie-breaker for near-collinear pairs (opening `N=1->2` births smoothly diagonally).
 
 ---
 
@@ -86,8 +85,8 @@ The former flat scratch scripts (`check_orbit.py`, `custom_benchmark.py`, `local
 | Script | Purpose |
 | :--- | :--- |
 | `run_flocking_dissection.py` | Semi-implicit Euler residual diagnostic (close vs. far neighbors), Katz/Lukeman anisotropic force maps, and weak-form WSINDy sparse regression. |
-| `run_flocking_benchmark.py` | Benchmarks `RemakePositionPBD`, `VelocityCoupledXPBD`, and `ContinuousSpringDamper` on the layered scorecard (Wasserstein RDF, overlap rate, speed CV, heading std, chatter). |
-| `run_spawn_shootback_analysis.py` | Compares original newborn ship velocity ringdown & longitudinal offset against headless C# `Game.Engine --physics-sim`. |
+| `run_flocking_benchmark.py` | Benchmarks `RemakeVelocityCoupled (live)`, `LegacyPositionPBD (coupling=0)`, and `ContinuousSpringDamper` on the layered scorecard (Wasserstein RDF, overlap rate, speed CV, heading std, chatter). |
+| `run_spawn_shootback_analysis.py` | Compares original `Cell.cpp` 60 FPS rendered newborn curves (`N=2, 3..5, 6..10, 11+`, mVW) and legacy raw wire curves against live and pre-PR-4 C# `Game.Engine --physics-sim`. |
 | `measure_in_flock_velocity_variance.py` | Extracts intra-fleet heading standard deviation and 95th percentile from cruising replays. |
 | `tune_compaction_curve.py` | Measures mean neighbor distance as a function of cursor distance (identifying the 5% / 60px curve). |
 | `measure_fleet_radius.py` | Analyzes fleet spatial radius scaling as a function of ship count $N$. |
@@ -97,16 +96,19 @@ The former flat scratch scripts (`check_orbit.py`, `custom_benchmark.py`, `local
 
 ---
 
-## 7. Baseline Diagnostics Queued for Follow-Up Tuning PR
+## 7. Calibration History & Current Baselines
 
-Fresh baselines captured using the new framework with **true unit aim vector `dbf`** (`GameNetworking.cpp:305-382` — `bft` is `BoidFrontTransversal`, strictly `+90°` perpendicular to `dbf` with length `≈ 24√N`, NOT cursor offset; note earlier `tune_compaction_curve.py` / `measure_in_flock_velocity_variance.py` scripts interpreted `|bft|` as cursor distance):
+Baselines captured using the analysis framework with **true unit aim vector `dbf`** (`GameNetworking.cpp:305-382` — `bft` is `BoidFrontTransversal`, strictly `+90°` perpendicular to `dbf` with length `≈ 24√N`, NOT cursor offset; note earlier `tune_compaction_curve.py` / `measure_in_flock_velocity_variance.py` scripts interpreted `|bft|` as cursor distance):
 - **Semi-implicit Euler residual (`run_flocking_dissection.py`, 4 files, 109 slices)**: `close < 26px` (`n=30,266`): `p50=1.0, p95=1.4142, p99=1.4142`; `far > 38px` (`n=7,572`): `p50=0.0, p95=1.4142, p99=1.4142` — confirms original swarm forces acted through **velocity**, not position-only PBD.
 - **WSINDy linear isotropic check (`725,271` force-map samples, `193,328` true-`dbf` weak-form rows)**: $R^2 = 0.4201$ (up from `0.0106` under perpendicular `bft`), with remaining variance driven by period-2 server velocity ripple and non-linear/constraint-projected separation.
 - **Layered benchmark (`run_flocking_benchmark.py`, 18 slices, consistent `world_scale`, 2-tick smoothed original dispersion `speed_cv = 0.0584`, `heading_std = 4.373 deg`)**:
   - `RemakeVelocityCoupled (live)`: `rdf_wasserstein = 6.445`, `nn_dist_wasserstein = 3.018`, `overlap = 1.89%`, `speed_cv_sim = 0.0334` (`err_2tick = 0.0238`), `heading_std_sim = 3.804 deg` (`err_2tick = 1.393 deg`), `centroid_rmse_h10 = 17.937 orig px`, `chatter = 0.01760`.
   - `LegacyPositionPBD (coupling=0)`: `rdf_wasserstein = 6.621`, `nn_dist_wasserstein = 3.019`, `overlap = 1.33%`, `speed_cv_sim = 0.0141` (`err_2tick = 0.0453`), `heading_std_sim = 4.078 deg` (`err_2tick = 1.129 deg`), `centroid_rmse_h10 = 17.830 orig px`, `chatter = 0.01708`.
   - `ContinuousSpringDamper` (un-tuned prototype): `rdf_wasserstein = 31.217`, `nn_dist_wasserstein = 9.723`, `overlap = 2.30%`, `speed_cv_sim = 0.1656` (`err_2tick = 0.1152`), `heading_std_sim = 27.434 deg` (`err_2tick = 27.361 deg`), `centroid_rmse_h10 = 30.126 orig px`, `chatter = 0.03070`.
-- **Spawn shootback (`run_spawn_shootback_analysis.py`, 162 clean `k = -3..+15` births)**:
-  - Original `v_ratio = [0.427, 1.160, 0.912, 1.080, 0.995, 1.031]` vs. C# Remake `[0.200, 0.600, 1.151, 1.001, 1.001, 1.001]`.
-  - Kinematic offset (consistent `world_scale`): original `[-5.35, -3.55, -4.13, -3.45, -3.56, -2.51]` orig px vs. Remake `[4.88, -2.93, -6.69, -5.27, -5.26, -5.26]` orig px eq (`spawn_long_offset_rmse = 4.571 orig px eq`, `spawn_v_ratio_rmse = 0.267`).
-  - Viewport-normalized offset (`mVW` at `N = 6`, constant `1.0` original alive-player zoom): original `[-2.79, -1.85, -2.15, -1.80, -1.85, -1.31]` vs. Remake `[3.05, -1.83, -4.18, -3.29, -3.28, -3.28]`.
+- **Spawn shootback (`run_spawn_shootback_analysis.py`, 950 clean births across 10 files, exact `Cell.cpp` 60 FPS rendered mVW comparison)**:
+  - Summary RMSE (`t = 0..320 ms`): live **`0.778 mVW`** (all N) / **`0.442 mVW`** (`N >= 4`) vs. pre-PR-4 legacy `4.689` / `4.338`.
+  - `N=2` (`43` births): `5.742` → **`1.787 mVW`** (`v_ratio RMSE`: `0.183` → **`0.035`**), settled `-11.24` → **`-5.64 mVW`** vs. original `-6.88 mVW`.
+  - `N=3..5` (`212` births): `4.822` → **`0.472 mVW`** (`v_ratio RMSE`: `0.277` → **`0.030`**), `0%` backmost.
+  - `N=6..10` (`317` births): `4.508` → **`0.343 mVW`** (`v_ratio RMSE`: `0.202` → **`0.022`**), `0%` backmost, exact `+10.37 mVW` entry at `t = 0 ms`.
+  - `N=11+` (`378` births): `3.684` → **`0.511 mVW`** (`v_ratio RMSE`: `0.260` → **`0.026`**), `0%` backmost.
+  - *Raw wire comparison (`k=0..5`, intentionally offset to compensate for `Cell.cpp` 100 ms lag vs. Remake 0 ms dead-reckoning)*: `spawn_long_offset_rmse = 11.008 orig px eq`, `spawn_v_ratio_rmse = 0.350`.

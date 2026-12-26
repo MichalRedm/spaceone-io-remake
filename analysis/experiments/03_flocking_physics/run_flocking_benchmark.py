@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Unified flocking benchmark comparing:
-  1. RemakePositionPBD (exact mirror of live Game.Engine)
-  2. VelocityCoupledXPBD (experimental velocity-coupled PBD)
+  1. RemakeVelocityCoupled (live Game.Engine default)
+  2. LegacyPositionPBD (coupling=0, unscaled legacy radii)
   3. ContinuousSpringDamper (experimental spring-damper swarm)
 using the layered scorecard (Wasserstein RDF, overlap rate, speed CV, heading dispersion, chatter).
 """
@@ -26,7 +26,6 @@ from analysis.recorder_bridge.digital_twin import DEFAULT_AIM_TARGET_DIST_ORIG_P
 from analysis.simulator.components import (
     ContinuousSpringDamperFlocking,
     RemakePositionPBDFlocking,
-    VelocityCoupledXPBDFlocking,
 )
 from analysis.simulator.engine import make_remake_mirror_simulator
 from analysis.simulator.state import FleetState, HookConfig, ShipState, TickControl
