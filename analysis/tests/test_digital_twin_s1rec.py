@@ -212,3 +212,59 @@ def test_digital_twin_handles_skipped_myfleet_gaps_and_monotonic_jitter(
     assert len(captured_aims) == 4
     assert all(ax > 100.0 and abs(ay) < 1e-6 for ax, ay in captured_aims)
     assert math.isfinite(summary["scorecard"]["game_feel"]["rendered_60fps_rmse_mvw"])
+
+
+def test_regime_slicer_excludes_is_splitting_abandoned_cells() -> None:
+    from analysis.lag.clock_reconstructor import DejitteredPacket, DejitteredSession
+    from analysis.telemetry.regime_slicer import extract_regime_slices
+
+    packets = []
+    for k in range(25):
+        packets.append(
+            DejitteredPacket(
+                packet_index=k,
+                arrival_ms=k * 40,
+                tick_index=k,
+                delta_ticks=1,
+                estimated_lag_ms=0.0,
+                is_dropped_tick_gap=False,
+                world_update={
+                    "fleets": [
+                        {
+                            "id": 1,
+                            "fleetSizeOnServer": 3,
+                            "bcx": k * 10.0,
+                            "bcy": 0.0,
+                            "dbfx": 1.0,
+                            "dbfy": 0.0,
+                            "bftx": 0.0,
+                            "bfty": 30.0,
+                            "isDashing": False,
+                            "cells": [
+                                {"id": 1, "x": k * 10.0, "y": -10.0, "velX": 10.0, "velY": 0.0, "isBullet": False, "isFood": False, "isSplitting": False, "isInDecay": False},
+                                {"id": 2, "x": k * 10.0, "y": 10.0, "velX": 10.0, "velY": 0.0, "isBullet": False, "isFood": False, "isSplitting": False, "isInDecay": False},
+                                {"id": 3, "x": k * 10.0 + 15.0, "y": 0.0, "velX": 10.0, "velY": 0.0, "isBullet": False, "isFood": False, "isSplitting": False, "isInDecay": False},
+                                {"id": 99, "x": -100.0, "y": 80.0, "velX": 2.0, "velY": 0.0, "isBullet": False, "isFood": False, "isSplitting": True, "isInDecay": False},
+                            ],
+                        }
+                    ]
+                },
+                fleet_zoh_repeat={1: False},
+            )
+        )
+    sess = DejitteredSession(
+        source_path="synthetic_split",
+        tick_ms_estimate=40.0,
+        origin_ms=0.0,
+        lag_p50_ms=0.0,
+        lag_p95_ms=0.0,
+        lag_max_ms=0.0,
+        zoh_repeat_rate=0.0,
+        dropped_tick_fraction=0.0,
+        packets=packets,
+    )
+    by_r = extract_regime_slices(sess, "synthetic_split", regimes=["multi_small_cruise"], min_length=20)
+    assert len(by_r["multi_small_cruise"]) == 1
+    sl = by_r["multi_small_cruise"][0]
+    assert sl.fleet_size == 3
+    assert all(99 not in ids for ids in sl.cell_ids)

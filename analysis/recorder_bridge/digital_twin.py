@@ -511,15 +511,17 @@ def build_digital_twin_s1rec(
     else:
         raise ValueError(f"Unsupported engine '{engine}'. Choose 'csharp' or 'python'.")
 
-    # Evaluate over ALL active ships per frame (no min_n truncation!).
-    orig_p_list = [
-        np.array([[float(c["x"]) - cx0, float(c["y"]) - cy0] for c in fr["ships"]], dtype=np.float64)
-        for fr in frames
-    ]
-    orig_v_list = [
-        np.array([[float(c["velX"]), float(c["velY"])] for c in fr["ships"]], dtype=np.float64)
-        for fr in frames
-    ]
+    # Evaluate over active non-splitting ships per frame so orig and sim compare apples-to-apples.
+    orig_p_list: list[np.ndarray] = []
+    orig_v_list: list[np.ndarray] = []
+    for fr in frames:
+        orig_active = [c for c in fr["ships"] if not c.get("isSplitting", False)] or fr["ships"]
+        orig_p_list.append(
+            np.array([[float(c["x"]) - cx0, float(c["y"]) - cy0] for c in orig_active], dtype=np.float64)
+        )
+        orig_v_list.append(
+            np.array([[float(c["velX"]), float(c["velY"])] for c in orig_active], dtype=np.float64)
+        )
     t_common = min(len(orig_p_list), len(sim_pos_list))
     orig_arr_ms = np.array([fr["elapsed_ms"] for fr in frames[:t_common]], dtype=np.float64)
     sim_arr_ms = np.array(

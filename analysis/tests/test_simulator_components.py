@@ -301,6 +301,118 @@ def test_calculate_turn_rate_ramps_from_n1_to_multi_and_handles_legacy_override(
     assert inf_half_hook.calculate_turn_rate(10) == pytest.approx(0.150, abs=1e-6)
 
 
+def test_continuous_swarm_conserves_settled_centroid_momentum_newtons_third_law() -> None:
+    hook = HookConfig(
+        flock_continuous_solver=True,
+        flock_solid_diameter=15.2,
+        flock_push_stiffness=0.35,
+        flock_contact_damping=0.15,
+        flock_alignment_weight=0.20,
+        flock_alignment_radius=23.4,
+        flock_cohesion_weight=0.030,
+        flock_cohesion_distance=18.0,
+    )
+    v = 10.0 * hook.base_thrust_converter * hook.max_momentum_coefficient
+    # Deliberately asymmetric positions & velocities with cursor far away (outside compaction radius)
+    ships = [
+        ShipState(1, -18.0, -5.0, -18.0, -5.0, v * 1.05, 0.01, 0.0, angle_movement=0.0, def_time_ms=1000),
+        ShipState(2, -6.0, 4.0, -6.0, 4.0, v * 0.92, -0.02, 0.0, angle_movement=0.0, def_time_ms=1000),
+        ShipState(3, 5.0, -2.0, 5.0, -2.0, v * 1.01, 0.015, 0.0, angle_movement=0.0, def_time_ms=1000),
+        ShipState(4, 24.0, 12.0, 24.0, 12.0, v * 0.96, -0.005, 0.0, angle_movement=0.0, def_time_ms=1000),
+    ]
+    st = FleetState(
+        time_ms=1000,
+        fleet_center_x=sum(s.x for s in ships) / 4.0,
+        fleet_center_y=sum(s.y for s in ships) / 4.0,
+        fleet_mom_x=sum(s.vx for s in ships) / 4.0,
+        fleet_mom_y=sum(s.vy for s in ships) / 4.0,
+        ships=ships,
+    )
+    RemakePositionPBDFlocking().apply(st, TickControl(aim_target_x=400.0, aim_target_y=0.0), hook)
+    sum_px = sum(s.pending_flock_vx for s in st.ships)
+    sum_py = sum(s.pending_flock_vy for s in st.ships)
+    assert abs(sum_px) < 1e-12
+    assert abs(sum_py) < 1e-12
+    assert max(abs(s.pending_flock_vx) + abs(s.pending_flock_vy) for s in st.ships) > 1e-5
+
+
+def test_continuous_swarm_dashpot_opposes_closing_velocity_and_aligns_neighbors() -> None:
+    base_hook = HookConfig(
+        flock_continuous_solver=True,
+        flock_solid_diameter=15.2,
+        flock_push_stiffness=0.35,
+        flock_contact_damping=0.20,
+        flock_alignment_weight=0.0,
+        flock_cohesion_weight=0.0,
+        flock_cursor_pull_strength=0.0,
+    )
+    # Equal overlap (distance 10.0 < 15.2); approaching pair vs receding pair
+    s_app = FleetState(
+        time_ms=1000,
+        fleet_center_x=5.0,
+        fleet_center_y=0.0,
+        ships=[
+            ShipState(1, 0.0, 0.0, 0.0, 0.0, 0.05, 0.0, def_time_ms=1000),
+            ShipState(2, 10.0, 0.0, 10.0, 0.0, -0.05, 0.0, def_time_ms=1000),
+        ],
+    )
+    s_rec = FleetState(
+        time_ms=1000,
+        fleet_center_x=5.0,
+        fleet_center_y=0.0,
+        ships=[
+            ShipState(1, 0.0, 0.0, 0.0, 0.0, -0.05, 0.0, def_time_ms=1000),
+            ShipState(2, 10.0, 0.0, 10.0, 0.0, 0.05, 0.0, def_time_ms=1000),
+        ],
+    )
+    ctrl = TickControl(aim_target_x=400.0, aim_target_y=0.0)
+    RemakePositionPBDFlocking().apply(s_app, ctrl, base_hook)
+    RemakePositionPBDFlocking().apply(s_rec, ctrl, base_hook)
+    assert s_app.ships[1].pending_flock_vx > s_rec.ships[1].pending_flock_vx
+    assert s_app.ships[0].pending_flock_vx < s_rec.ships[0].pending_flock_vx
+
+    # Non-overlapping pair within alignment radius pulls velocities toward each other
+    al_hook = HookConfig(**{**base_hook.__dict__, "flock_contact_damping": 0.0, "flock_alignment_weight": 0.25, "flock_alignment_radius": 25.0})
+    s_al = FleetState(
+        time_ms=1000,
+        fleet_center_x=10.0,
+        fleet_center_y=0.0,
+        ships=[
+            ShipState(1, 0.0, 0.0, 0.0, 0.0, 0.20, 0.05, def_time_ms=1000),
+            ShipState(2, 20.0, 0.0, 20.0, 0.0, 0.10, -0.05, def_time_ms=1000),
+        ],
+    )
+    RemakePositionPBDFlocking().apply(s_al, ctrl, al_hook)
+    assert s_al.ships[0].pending_flock_vx < 0.0
+    assert s_al.ships[1].pending_flock_vx > 0.0
+    assert s_al.ships[0].pending_flock_vy < 0.0
+    assert s_al.ships[1].pending_flock_vy > 0.0
+
+
+def test_continuous_swarm_sanitizes_nonfinite_new_hook_fields() -> None:
+    bad_hook = HookConfig(
+        flock_continuous_solver=True,
+        flock_solid_diameter=15.2,
+        flock_push_stiffness=float("nan"),
+        flock_contact_damping=float("nan"),
+        flock_alignment_weight=float("inf"),
+        flock_alignment_radius=float("nan"),
+        flock_cohesion_weight=float("nan"),
+        flock_cohesion_distance=float("nan"),
+    )
+    sim = make_remake_mirror_simulator()
+    s0 = _overlapping_pair_state(bad_hook.step_time)
+    nxt = sim.step(s0, TickControl(aim_target_x=300.0, aim_target_y=0.0), bad_hook)
+    for s in nxt.ships:
+        assert np.isfinite(s.x) and np.isfinite(s.y)
+        assert np.isfinite(s.vx) and np.isfinite(s.vy)
+    # Non-finite solid_diameter clears impulses safely
+    bad_d = HookConfig(flock_continuous_solver=True, flock_solid_diameter=float("nan"))
+    RemakePositionPBDFlocking().apply(s0, TickControl(aim_target_x=300.0, aim_target_y=0.0), bad_d)
+    for s in s0.ships:
+        assert s.pending_flock_vx == 0.0 and s.pending_flock_vy == 0.0
+
+
 def test_nonfinite_flock_velocity_coupling_and_spawn_mult_clamped_safely() -> None:
     bad_hook = HookConfig(
         flock_solid_diameter=20.0,
