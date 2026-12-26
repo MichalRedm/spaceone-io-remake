@@ -338,7 +338,7 @@ def _attenuate_spawn_push(
 
 
 class RemakePositionPBDFlocking:
-    """Exact bit-faithful mirror of `Game.Engine/Core/Steering/Flocking.cs`."""
+    """Exact bit-faithful mirror of `Game.Engine/Core/Steering/Flocking.cs` (continuous solver & legacy PBD)."""
 
     def apply(self, state: FleetState, ctrl: TickControl, hook: HookConfig) -> None:
         ships = state.ships
@@ -349,11 +349,199 @@ class RemakePositionPBDFlocking:
                 s.pending_flock_vy = 0.0
             return
         solid_d = hook.flock_solid_diameter
-        if solid_d <= 0.001:
+        if not math.isfinite(solid_d) or solid_d <= 0.001:
             for s in ships:
                 s.pending_flock_vx = 0.0
                 s.pending_flock_vy = 0.0
             return
+
+        vel_coupling = _clamp(hook.flock_velocity_coupling, 0.0, 1.0) if math.isfinite(hook.flock_velocity_coupling) else 0.0
+        step_ms = float(hook.step_time if hook.step_time > 0 else 40)
+
+        if hook.flock_continuous_solver and vel_coupling > 0.0001:
+            self._apply_continuous(state, ctrl, hook, solid_d, vel_coupling, step_ms)
+        else:
+            self._apply_legacy_pbd(state, ctrl, hook, solid_d, vel_coupling, step_ms)
+
+    def _apply_continuous(
+        self,
+        state: FleetState,
+        ctrl: TickControl,
+        hook: HookConfig,
+        solid_d: float,
+        vel_coupling: float,
+        step_ms: float,
+    ) -> None:
+        ships = state.ships
+        count = len(ships)
+
+        push_stiffness = hook.flock_push_stiffness if (math.isfinite(hook.flock_push_stiffness) and hook.flock_push_stiffness > 0.0) else 0.0
+        contact_damping = _clamp(hook.flock_contact_damping, 0.0, 1.0) if math.isfinite(hook.flock_contact_damping) else 0.0
+        align_weight = _clamp(hook.flock_alignment_weight, 0.0, 1.0) if math.isfinite(hook.flock_alignment_weight) else 0.0
+        align_radius = hook.flock_alignment_radius if (math.isfinite(hook.flock_alignment_radius) and hook.flock_alignment_radius > 0.001) else 0.0
+        align_radius_sq = align_radius * align_radius
+        coh_weight = hook.flock_cohesion_weight if (math.isfinite(hook.flock_cohesion_weight) and hook.flock_cohesion_weight > 0.0) else 0.0
+        coh_scale = hook.flock_cohesion_distance if (math.isfinite(hook.flock_cohesion_distance) and hook.flock_cohesion_distance > 1.0) else 1.0
+        comp_r = hook.flock_cursor_compaction_radius if (math.isfinite(hook.flock_cursor_compaction_radius) and hook.flock_cursor_compaction_radius > 0.001) else 0.0
+        comp_r_sq = comp_r * comp_r
+        cursor_pull = hook.flock_cursor_pull_strength if (math.isfinite(hook.flock_cursor_pull_strength) and hook.flock_cursor_pull_strength > 0.0) else 0.0
+        ramp_ticks = hook.ship_spawn_ramp_ticks
+        settled_scale = hook.ship_spawn_settled_push_scale
+        inv_step_ms = 1.0 / step_ms
+
+        mom_sq = state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y
+        if mom_sq > 1e-8:
+            inv = 1.0 / math.sqrt(mom_sq)
+            fwd_x = state.fleet_mom_x * inv
+            fwd_y = state.fleet_mom_y * inv
+        else:
+            fwd_x = math.cos(state.fleet_angle)
+            fwd_y = math.sin(state.fleet_angle)
+
+        cx = state.fleet_center_x
+        cy = state.fleet_center_y
+        mouse_x = cx + ctrl.aim_target_x
+        mouse_y = cy + ctrl.aim_target_y
+
+        int_x = [0.0] * count
+        int_y = [0.0] * count
+        ext_x = [0.0] * count
+        ext_y = [0.0] * count
+        al_vx = [0.0] * count
+        al_vy = [0.0] * count
+        al_cnt = [0] * count
+
+        # Pass 1: Local cursor compaction (external) & saturating centroid cohesion (internal)
+        for i in range(count):
+            if ships[i].spawn_ticks_remaining > 0:
+                continue
+            px, py = ships[i].x, ships[i].y
+            if comp_r > 0.001 and cursor_pull > 0.0:
+                tmx = mouse_x - px
+                tmy = mouse_y - py
+                dsq = tmx * tmx + tmy * tmy
+                if 0.001 < dsq < comp_r_sq:
+                    dist = math.sqrt(dsq)
+                    pull = cursor_pull * (1.0 - (dist / comp_r))
+                    ext_x[i] += (tmx / dist) * (pull * inv_step_ms)
+                    ext_y[i] += (tmy / dist) * (pull * inv_step_ms)
+            if count >= 3 and coh_weight > 0.0:
+                tcx = cx - px
+                tcy = cy - py
+                dsq = tcx * tcx + tcy * tcy
+                if dsq > 1e-6:
+                    dist = math.sqrt(dsq)
+                    mag = coh_weight * (dist / (dist + coh_scale))
+                    int_x[i] += (tcx / dist) * (mag * inv_step_ms)
+                    int_y[i] += (tcy / dist) * (mag * inv_step_ms)
+
+        # Pass 2: Pairwise smooth repulsion + radial contact dashpot + local alignment
+        for i in range(count):
+            ax, ay = ships[i].x, ships[i].y
+            avx, avy = ships[i].vx, ships[i].vy
+            sa = ships[i].spawn_ticks_remaining
+            for j in range(i + 1, count):
+                bx, by = ships[j].x, ships[j].y
+                bvx, bvy = ships[j].vx, ships[j].vy
+                sb = ships[j].spawn_ticks_remaining
+                rx = bx - ax
+                ry = by - ay
+                dsq = rx * rx + ry * ry
+                mid_x = 0.5 * (ax + bx)
+                mid_y = 0.5 * (ay + by)
+                d_mouse = math.hypot(mid_x - mouse_x, mid_y - mouse_y)
+                local_scale = 0.95 + 0.05 * _clamp(d_mouse / comp_r, 0.0, 1.0) if comp_r > 0.001 else 1.0
+                pair_d = solid_d * local_scale
+
+                if dsq < pair_d * pair_d:
+                    if dsq <= 0.001:
+                        ang = i * 2.39996323 + j
+                        nx, ny = math.cos(ang), math.sin(ang)
+                        overlap = pair_d
+                        smooth = 1.0
+                    else:
+                        dist = math.sqrt(dsq)
+                        nx, ny = rx / dist, ry / dist
+                        overlap = pair_d - dist
+                        smooth = 1.0 - (dist / pair_d)
+
+                    disp_mag = push_stiffness * overlap * (0.5 + 0.5 * smooth)
+                    if contact_damping > 0.0 and sa <= 0 and sb <= 0:
+                        rel_vel_n = (bvx - avx) * nx + (bvy - avy) * ny
+                        if rel_vel_n < 0.0:
+                            disp_mag += (-rel_vel_n * step_ms) * contact_damping
+
+                    raw_x, raw_y = nx * disp_mag, ny * disp_mag
+                    px_a, py_a, _ = _attenuate_spawn_push(
+                        -raw_x, -raw_y, sa, sb, ramp_ticks, settled_scale, fwd_x, fwd_y, i, j
+                    )
+                    px_b, py_b, _ = _attenuate_spawn_push(
+                        raw_x, raw_y, sb, sa, ramp_ticks, settled_scale, fwd_x, fwd_y, j, i
+                    )
+                    int_x[i] += px_a * inv_step_ms
+                    int_y[i] += py_a * inv_step_ms
+                    int_x[j] += px_b * inv_step_ms
+                    int_y[j] += py_b * inv_step_ms
+
+                if align_weight > 0.0 and align_radius > 0.001 and sa <= 0 and sb <= 0 and dsq < align_radius_sq:
+                    dvx = bvx - avx
+                    dvy = bvy - avy
+                    al_vx[i] += dvx
+                    al_vy[i] += dvy
+                    al_cnt[i] += 1
+                    al_vx[j] -= dvx
+                    al_vy[j] -= dvy
+                    al_cnt[j] += 1
+
+        # Pass 3: Alignment average + exact Newton's 3rd Law zero-mean on settled ships
+        if align_weight > 0.0:
+            for i in range(count):
+                if al_cnt[i] > 0:
+                    int_x[i] += (al_vx[i] / al_cnt[i]) * align_weight
+                    int_y[i] += (al_vy[i] / al_cnt[i]) * align_weight
+
+        settled_count = 0
+        sum_x = 0.0
+        sum_y = 0.0
+        for i in range(count):
+            if ships[i].spawn_ticks_remaining <= 0:
+                sum_x += int_x[i]
+                sum_y += int_y[i]
+                settled_count += 1
+        if settled_count >= 2:
+            mean_x = sum_x / settled_count
+            mean_y = sum_y / settled_count
+            for i in range(count):
+                if ships[i].spawn_ticks_remaining <= 0:
+                    int_x[i] -= mean_x
+                    int_y[i] -= mean_y
+
+        # Pass 4: Commit to PendingFlockImpulse & optional fractional position split
+        for i in range(count):
+            tx = int_x[i] + ext_x[i]
+            ty = int_y[i] + ext_y[i]
+            if not (math.isfinite(tx) and math.isfinite(ty)):
+                ships[i].pending_flock_vx = 0.0
+                ships[i].pending_flock_vy = 0.0
+                continue
+            if vel_coupling < 0.9999 and (tx != 0.0 or ty != 0.0):
+                ships[i].x += tx * (step_ms * (1.0 - vel_coupling))
+                ships[i].y += ty * (step_ms * (1.0 - vel_coupling))
+                ships[i].is_dirty = True
+            ships[i].pending_flock_vx = tx * vel_coupling
+            ships[i].pending_flock_vy = ty * vel_coupling
+
+    def _apply_legacy_pbd(
+        self,
+        state: FleetState,
+        ctrl: TickControl,
+        hook: HookConfig,
+        solid_d: float,
+        vel_coupling: float,
+        step_ms: float,
+    ) -> None:
+        ships = state.ships
+        count = len(ships)
 
         push_stiffness = hook.flock_push_stiffness
         coh_dist = hook.flock_cohesion_distance
@@ -364,8 +552,6 @@ class RemakePositionPBDFlocking:
         comp_r = hook.flock_cursor_compaction_radius
         comp_r_sq = comp_r * comp_r
         cursor_pull = hook.flock_cursor_pull_strength
-        vel_coupling = _clamp(hook.flock_velocity_coupling, 0.0, 1.0) if math.isfinite(hook.flock_velocity_coupling) else 0.0
-        step_ms = float(hook.step_time if hook.step_time > 0 else 40)
 
         mom_sq = state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y
         if mom_sq > 1e-8:

@@ -73,6 +73,7 @@ def _collect_fleet_timelines(session: DejitteredSession) -> dict[int, list[dict[
                 for c in fl.get("cells", [])
                 if not c.get("isBullet", False)
                 and not c.get("isFood", False)
+                and not c.get("isSplitting", False)
                 and not c.get("isInDecay", False)
             ]
             if not ships:

@@ -28,7 +28,7 @@ analysis/
 │   └── observation_operator.py                  # int32 truncation + original 100 ms lerp / remake dead-reckoning
 ├── telemetry/regime_slicer.py                   # Session-split slicer across 6 canonical physics regimes
 ├── simulator/                                   # Composable Python fleet simulator mirroring World.StepAt
-├── bridge/                                      # Headless C# Game.Engine bridge & 10-scenario Golden-Trace Parity Gate
+├── bridge/                                      # Headless C# Game.Engine bridge & 12-scenario Golden-Trace Parity Gate
 ├── metrics/scorecard.py                         # Layered scorecard (1-step AIC/BIC, W1 RDF/NN, CV, chatter, 60 FPS mVW)
 ├── identification/                              # Katz/Lukeman force maps, weak-form WSINDy, two-stage optimizer
 ├── recorder_bridge/digital_twin.py              # Clip miner + Digital Twin .s1rec + ffmpeg hstack/overlay comparator
@@ -136,13 +136,13 @@ Physics reconstruction progresses in strict isolated stages using the Hybrid Dua
 - **Tick Frequency**: Fixed 25 Hz ($40\text{ ms}$) protocol synchronization.
 
 ### Phase 2: Core Movement Model (Model B) — CALIBRATED & PARITY-VERIFIED (PR 5)
-- Single-ship and multi-ship cruise (`BaseThrust[1..100]`), unity viewport converters (`BaseThrustConverter = 0.0020032`, `ShotThrustConverter = 0.0013021`, ratio `0.999997`), fleet-size turn rate (`Hook.CalculateTurnRate`, `TurnRate = 0.150`, `TurnRateMulti = 0.315`, `TurnRateRampHalfN = 1.5`), and `SpeedDip = 0.300` are implemented in `Game.Engine` and mirrored in `analysis/simulator/` with `< 1e-3` C# ↔ Python golden-trace parity across 10 canonical scenarios.
-- `run_movement_benchmark.py` verifies unbiased `|dx|/5` cruise RMSE (`0.4485 → 0.0973 orig px/tick`) and held-out 15-tick turning rollout `H15` (`39.30 → 19.92 orig px`, -49.3% across 107 test windows).
+- Single-ship and multi-ship cruise (`BaseThrust[1..100]`), unity viewport converters (`BaseThrustConverter = 0.0020032`, `ShotThrustConverter = 0.0013021`, ratio `0.999997`), fleet-size turn rate (`Hook.CalculateTurnRate`, `TurnRate = 0.150`, `TurnRateMulti = 0.315`, `TurnRateRampHalfN = 1.5`), and `SpeedDip = 0.300` are implemented in `Game.Engine` and mirrored in `analysis/simulator/` with `< 1e-3` C# ↔ Python golden-trace parity across 12 canonical scenarios.
+- `run_movement_benchmark.py` verifies unbiased `|dx|/5` cruise RMSE (`0.4485 → 0.0973 orig px/tick`) and held-out 15-tick turning rollout `H15` (`39.53 → 19.77 orig px` after PR 6 momentum conservation).
 - `compare_trajectories.py` and `model_tuner.py` drive rollouts from server-latched true `dbf` unit aim direction (with optional `--input-mode bft` legacy comparison; note `bft` is the `90°`-perpendicular front bar, NOT cursor offset).
 
-### Phase 3: Fleet Swarm & Follower Dynamics — ACTIVE
-- De-jittered clock reconstruction (`analysis/lag/`), regime slicing (`analysis/telemetry/`), layered game-feel scorecards (`analysis/metrics/`), Katz/Lukeman anisotropic force maps + WSINDy identification (`analysis/identification/`), and Digital Twin side-by-side MP4 comparison (`analysis/recorder_bridge/`) are in place.
-- Velocity-coupled flocking (PR #149) and exponential EMA spawn shootback ringdown (PR #150) are merged; individual in-flock swarm dynamics (PR 6) and boost/split tuning + retiring `AbandonNoiseVelocity` (PR 7) are next.
+### Phase 3: Fleet Swarm & Follower Dynamics — CALIBRATED (PR 6)
+- De-jittered clock reconstruction (`analysis/lag/`), zero-`isSplitting` regime slicing (`analysis/telemetry/`), layered game-feel scorecards (`analysis/metrics/`), Katz/Lukeman anisotropic force maps + WSINDy identification (`analysis/identification/`), and Digital Twin side-by-side MP4 comparison (`analysis/recorder_bridge/`) are in place.
+- Velocity-coupled flocking (PR #149), exponential EMA spawn shootback ringdown (PR #150), and the momentum-conserving continuous spring-dashpot-alignment-cohesion swarm solver (PR 6) are complete; boost/split tuning + anisotropic `AbandonNoiseVelocity` calibration + `#152` fallbacks (PR 7) are next.
 
 ### Phase 4: Viewport, Camera & Visual Pacing — RESOLVED
 - Alive-player camera zoom was verified constant `1.0` in `GameRendering.cpp:394-395` (PR #147), matching the remake's `zoom = 1000`.

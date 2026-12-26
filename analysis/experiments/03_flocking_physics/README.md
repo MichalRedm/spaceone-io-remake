@@ -35,13 +35,20 @@ Data extracted from 41 binary playback sessions (`reference/space1-original/serv
 
 ## 3. Current Engine Architecture & Calibration
 
-### A. Velocity-Coupled PBD Relaxation & Scaled Radii (`Flocking.cs`, `Ship.cs`, `Hook.cs`)
-- In `Game.Engine/Core/Steering/Flocking.cs`, all relaxation passes (local cursor compaction, straggler cohesion, pairwise Jacobi solid-disc non-penetration) run on a stack-allocated `workPos` buffer using Hook-configured scaled radii (`FlockCursorCompactionRadius = 37.5f`, `FlockCursorPullStrength = 0.25f`).
-- Total displacement is split by `Hook.FlockVelocityCoupling` (`1.0f` default = zero position teleport, `0.0f` = legacy position-only PBD) and routed into `Ship.PendingFlockImpulse`.
-- `Ship.Think()` strips previous-tick `Ship.FlockVelocity` before computing propulsion heading (eliminating feedback chatter), updates `FlockVelocity = Clamp(FlockVelocity * FlockVelocityDamping + PendingFlockImpulse)` (`0.30f` retention, `0.40f * effectiveSpeed` cap), and adds it to `Momentum`.
+### A. Momentum-Conserving Continuous Swarm Solver (`Flocking.cs`, `Ship.cs`, `Hook.cs`) — PR 6
+- When `Hook.FlockContinuousSolver` is `true` (default) and `FlockVelocityCoupling > 0.0001f`, `Game.Engine/Core/Steering/Flocking.cs` runs a single-pass, zero-allocation (`stackalloc` for `N <= 128`) continuous solver routing impulses through `Ship.PendingFlockImpulse`:
+  - **Smooth pairwise repulsion**: `FlockSolidDiameter = 15.2f` ($\approx 29.2\text{ orig px}$), `FlockPushStiffness = 0.35f`, local 5% cursor modulation.
+  - **Radial contact dashpot damping**: `FlockContactDamping = 0.15f` opposing closing velocity inside `FlockSolidDiameter`.
+  - **Local neighbor velocity alignment**: `FlockAlignmentWeight = 0.20f` inside `FlockAlignmentRadius = 23.4f` ($\approx 45\text{ orig px}$).
+  - **Saturating centroid cohesion**: `FlockCohesionWeight = 0.030f`, half-saturation `FlockCohesionDistance = 18.0f` (`N >= 3` settled ships).
+  - **Exact Newton's 3rd Law**: mean internal impulse across settled ships is subtracted each tick so internal forces never drift the fleet centroid (external cursor compaction pull is excluded from the zero-mean pass).
+- `Ship.Think()` strips previous-tick `Ship.FlockVelocity` before propulsion heading, retains `FlockVelocity * FlockVelocityDamping` (`0.55f`) + `PendingFlockImpulse`, clamps to `0.40f * effectiveSpeed`, and adds it to `Momentum`. Setting `FlockContinuousSolver = false` preserves the legacy multi-iteration Jacobi PBD fallback (`RelaxationLegacyPBD`).
 
 ### B. Proximity-Faded Steering (`Fleet.cs`, `Hook.cs`)
-- `Fleet.Think()` reads `Hook.FlockMaxConvergenceAngle` (`0.08f` rad) and `Hook.FlockSteeringFadeRadius` (`62.5f` remake units, scaled from `100 orig px`) to smoothly fade angular convergence to zero near the cursor.
+- `Fleet.Think()` reads `Hook.FlockMaxConvergenceAngle` (`0.015f` rad, lowered from `0.08f` in PR 6 to stop lateral pinching) and `Hook.FlockSteeringFadeRadius` (`62.5f` remake units, scaled from `100 orig px`) to smoothly fade angular convergence to zero near the cursor.
+
+### C. PR 6 Abandoned-Ship Dispersion Discovery (Handoff to PR 7)
+- Across `2,250` abandoned ships (`455` splits), original's server applied **zero** random velocity noise on split (`|v_split| / |v_prev| = 1.000`, `angle diff = 0.00°` median). Its post-split longitudinal speed spread (`CV_4t = 0.142`, `Hstd_4t = 4.50°`) originated from freezing an active `±2.0 px/tick` period-2 server velocity oscillation (`ac1 = -0.996` for `N >= 5`) hidden on screen by original's `100 ms` client EMA. Remake does **not** inject period-2 jitter into active ships; PR 7 should calibrate `AbandonNoiseVelocity` to match longitudinal `CV_4t ≈ 0.142` + gentle `Hstd_4t ≈ 4.5°`.
 
 ### C. Spawn Shootback, Exponential EMA Ringdown & Lateral PBD Isolation (`Hook.cs`, `Fleet.cs`, `Ship.cs`, `Flocking.cs`)
 - Direct inspection of `reference/space1-original/client/wasm-src/Cell.cpp` (`INTERP_TIME = 100 ms`, recursive EMA) plus `950` clean cruising births (`10` recordings) shows settled original ships visually trail wire coordinates by `2.5` ticks while newborns initialize at `m_fOld = m_fNew = pos(0)` (`0 ms` lag). On screen, newborns appear in the front half (`+12.37 mVW` at `N=2`, `+11.82` at `N=3..5`, `+10.37` at `N=6..10`, `+8.94` at `N=11+`), hold for 1 tick (`v_rend = 0.0x`), and sweep smoothly back along $1 - 0.56^k$ into an interior pocket (`-1.5` to `-3.0 mVW`; `-6.88 mVW` at `N=2`).
@@ -112,3 +119,8 @@ Baselines captured using the analysis framework with **true unit aim vector `dbf
   - `N=6..10` (`317` births): `4.508` → **`0.343 mVW`** (`v_ratio RMSE`: `0.202` → **`0.022`**), `0%` backmost, exact `+10.37 mVW` entry at `t = 0 ms`.
   - `N=11+` (`378` births): `3.684` → **`0.511 mVW`** (`v_ratio RMSE`: `0.260` → **`0.026`**), `0%` backmost.
   - *Raw wire comparison (`k=0..5`, intentionally offset to compensate for `Cell.cpp` 100 ms lag vs. Remake 0 ms dead-reckoning)*: `spawn_long_offset_rmse = 11.008 orig px eq`, `spawn_v_ratio_rmse = 0.350`.
+- **PR 6 Clean Zero-`isSplitting` Benchmark (`run_flocking_benchmark.py`, 48 slices, unity scale)**:
+  - `ContinuousSwarm (live PR 6)`: `rdf = 4.855`, `nn = 3.623`, `aspect_ratio = 0.180`, `drift_10t_err = 3.411`, `overlap = 2.70%`, `speed_cv_sim = 0.0212` (`err_2t = 0.0370`), `heading_std_sim = 1.807°` (`err_2t = 2.793°`), `H10 = 7.392 orig px`, `chatter = 0.02080`.
+  - `PR5VelocityCoupledPBD`: `rdf = 6.550`, `nn = 5.511`, `aspect_ratio = 37.317`, `drift_10t_err = 5.453`, `overlap = 2.66%`, `speed_cv_sim = 0.0400` (`err_2t = 0.0207`), `heading_std_sim = 3.194°` (`err_2t = 1.607°`), `H10 = 7.393 orig px`, `chatter = 0.02192`.
+  - `LegacyPositionPBD (coupling=0)`: `rdf = 6.348`, `nn = 5.474`, `aspect_ratio = 37.600`, `drift_10t_err = 4.892`, `overlap = 1.70%`, `speed_cv_sim = 0.0061` (`err_2t = 0.0521`), `heading_std_sim = 3.791°` (`err_2t = 1.475°`), `H10 = 7.448 orig px`, `chatter = 0.02172`.
+  - `ExperimentalSpringDamper`: `rdf = 11.039`, `nn = 5.772`, `aspect_ratio = 29.776`, `drift_10t_err = 25.911`, `overlap = 12.30%`, `speed_cv_sim = 0.3154`, `heading_std_sim = 39.656°`, `H10 = 18.488 orig px`, `chatter = 0.10221`.
