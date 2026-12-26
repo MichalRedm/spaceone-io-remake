@@ -158,18 +158,22 @@ namespace Game.API.Common.Models
                     FoodSectorSize = 1000f,
                     FoodSelectionPressure = 1.5f,
 
-                    FlockSolidDiameter = 18.0f,
-                    FlockPushStiffness = 0.50f,
-                    FlockCohesionDistance = 60.0f,
-                    FlockCohesionWeight = 0.003f,
+                    FlockContinuousSolver = true,
+                    FlockSolidDiameter = 15.2f,
+                    FlockPushStiffness = 0.35f,
+                    FlockContactDamping = 0.15f,
+                    FlockAlignmentWeight = 0.20f,
+                    FlockAlignmentRadius = 23.4f,
+                    FlockCohesionDistance = 18.0f,
+                    FlockCohesionWeight = 0.030f,
                     FlockRelaxationIterations = 2,
                     FlockVelocityCoupling = 1.0f,
-                    FlockVelocityDamping = 0.30f,
+                    FlockVelocityDamping = 0.55f,
                     FlockMaxImpulseRatio = 0.40f,
                     FlockCursorCompactionRadius = 37.5f,
                     FlockCursorPullStrength = 0.25f,
                     FlockSteeringFadeRadius = 62.5f,
-                    FlockMaxConvergenceAngle = 0.08f,
+                    FlockMaxConvergenceAngle = 0.015f,
                     
                     OutOfBoundsDecayStart = 3000,
                     OutOfBoundsDecayInterval = 2000,
@@ -309,15 +313,23 @@ namespace Game.API.Common.Models
         public float FoodSectorSize { get; set; } = 1000f;
         public float FoodSelectionPressure { get; set; } = 1.5f;
 
-        public float FlockSolidDiameter { get; set; }
-        public float FlockPushStiffness { get; set; }
-        public float FlockCohesionDistance { get; set; }
-        public float FlockCohesionWeight { get; set; }
-        public int FlockRelaxationIterations { get; set; }
+        /// <summary>When true and velocity coupling is active, uses the single-pass momentum-conserving continuous swarm solver; otherwise uses legacy multi-iteration PBD.</summary>
+        public bool FlockContinuousSolver { get; set; } = true;
+        public float FlockSolidDiameter { get; set; } = 15.2f;
+        public float FlockPushStiffness { get; set; } = 0.35f;
+        /// <summary>Dimensionless radial contact dashpot damping opposing closing velocity inside <see cref="FlockSolidDiameter"/> (clamped to [0, 1]).</summary>
+        public float FlockContactDamping { get; set; } = 0.15f;
+        /// <summary>Local neighbor velocity alignment gain inside <see cref="FlockAlignmentRadius"/> (clamped to [0, 1]).</summary>
+        public float FlockAlignmentWeight { get; set; } = 0.20f;
+        /// <summary>Neighborhood radius in remake world units for local velocity alignment (scaled from 45 orig px).</summary>
+        public float FlockAlignmentRadius { get; set; } = 23.4f;
+        public float FlockCohesionDistance { get; set; } = 18.0f;
+        public float FlockCohesionWeight { get; set; } = 0.030f;
+        public int FlockRelaxationIterations { get; set; } = 2;
         /// <summary>Fraction of PBD relaxation displacement converted into velocity impulse (0 = legacy position-only, 1 = full velocity-coupled).</summary>
         public float FlockVelocityCoupling { get; set; } = 1.0f;
         /// <summary>Per-tick exponential retention factor for <c>Ship.FlockVelocity</c> (dimensionless in [0, 0.95]).</summary>
-        public float FlockVelocityDamping { get; set; } = 0.30f;
+        public float FlockVelocityDamping { get; set; } = 0.55f;
         /// <summary>Maximum allowed <c>|Ship.FlockVelocity| / effectiveSpeed</c> ratio for stability.</summary>
         public float FlockMaxImpulseRatio { get; set; } = 0.40f;
         /// <summary>Local cursor compaction radius in remake world units (scaled from 60 orig px).</summary>
@@ -327,7 +339,7 @@ namespace Game.API.Common.Models
         /// <summary>Distance in remake world units over which steering convergence fades to 0 near cursor (scaled from 100 orig px).</summary>
         public float FlockSteeringFadeRadius { get; set; } = 62.5f;
         /// <summary>Maximum angular convergence bias (radians) toward the aim target ray.</summary>
-        public float FlockMaxConvergenceAngle { get; set; } = 0.08f;
+        public float FlockMaxConvergenceAngle { get; set; } = 0.015f;
 
         public int StepTime { get; set; }
         public float OutOfBoundsDeathLine { get; set; } = 100;

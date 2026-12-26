@@ -6,9 +6,11 @@ namespace Game.Engine.Core.Steering
     public static class Flocking
     {
         /// <summary>
-        /// Applies solid-disc non-penetration relaxation with local cursor compaction and soft straggler
-        /// cohesion across ships within a fleet. Routes a <see cref="Game.API.Common.Models.Hook.FlockVelocityCoupling"/>
-        /// fraction of displacement through <see cref="Ship.PendingFlockImpulse"/> (zero position snap at 1.0).
+        /// Computes intra-fleet swarm velocity impulses. Uses the single-pass momentum-conserving
+        /// continuous spring-dashpot-alignment-cohesion solver when <see cref="Game.API.Common.Models.Hook.FlockContinuousSolver"/>
+        /// is enabled and velocity coupling is active; otherwise falls back to legacy multi-iteration PBD.
+        /// Routes a <see cref="Game.API.Common.Models.Hook.FlockVelocityCoupling"/> fraction of displacement
+        /// through <see cref="Ship.PendingFlockImpulse"/> (zero position snap at 1.0).
         /// Zero-allocation for fleets up to 128 ships.
         /// </summary>
         public static void Relaxation(Fleet fleet)
@@ -30,12 +32,240 @@ namespace Game.Engine.Core.Steering
                 return;
 
             float solidDiameter = hook.FlockSolidDiameter;
-            if (solidDiameter <= 0.001f)
+            if (!float.IsFinite(solidDiameter) || solidDiameter <= 0.001f)
             {
                 for (int i = 0; i < count; i++)
                     ships[i].PendingFlockImpulse = Vector2.Zero;
                 return;
             }
+
+            float velocityCoupling = float.IsFinite(hook.FlockVelocityCoupling)
+                ? Math.Clamp(hook.FlockVelocityCoupling, 0f, 1f)
+                : 0f;
+            float stepTimeMs = hook.StepTime > 0 ? hook.StepTime : 40f;
+
+            if (hook.FlockContinuousSolver && velocityCoupling > 0.0001f)
+            {
+                RelaxationContinuous(fleet, hook, solidDiameter, velocityCoupling, stepTimeMs);
+            }
+            else
+            {
+                RelaxationLegacyPBD(fleet, hook, solidDiameter, velocityCoupling, stepTimeMs);
+            }
+        }
+
+        private static void RelaxationContinuous(
+            Fleet fleet,
+            Game.API.Common.Models.Hook hook,
+            float solidDiameter,
+            float velocityCoupling,
+            float stepTimeMs)
+        {
+            var ships = fleet.Ships;
+            int count = ships.Count;
+
+            float pushStiffness = float.IsFinite(hook.FlockPushStiffness) && hook.FlockPushStiffness > 0f
+                ? hook.FlockPushStiffness
+                : 0f;
+            float contactDamping = float.IsFinite(hook.FlockContactDamping)
+                ? Math.Clamp(hook.FlockContactDamping, 0f, 1f)
+                : 0f;
+            float alignWeight = float.IsFinite(hook.FlockAlignmentWeight)
+                ? Math.Clamp(hook.FlockAlignmentWeight, 0f, 1f)
+                : 0f;
+            float alignRadius = float.IsFinite(hook.FlockAlignmentRadius) && hook.FlockAlignmentRadius > 0.001f
+                ? hook.FlockAlignmentRadius
+                : 0f;
+            float alignRadiusSq = alignRadius * alignRadius;
+            float cohesionWeight = float.IsFinite(hook.FlockCohesionWeight) && hook.FlockCohesionWeight > 0f
+                ? hook.FlockCohesionWeight
+                : 0f;
+            float cohesionScale = float.IsFinite(hook.FlockCohesionDistance) && hook.FlockCohesionDistance > 1f
+                ? hook.FlockCohesionDistance
+                : 1f;
+            float compactionRadius = float.IsFinite(hook.FlockCursorCompactionRadius) && hook.FlockCursorCompactionRadius > 0.001f
+                ? hook.FlockCursorCompactionRadius
+                : 0f;
+            float compactionRadiusSq = compactionRadius * compactionRadius;
+            float cursorPull = float.IsFinite(hook.FlockCursorPullStrength) && hook.FlockCursorPullStrength > 0f
+                ? hook.FlockCursorPullStrength
+                : 0f;
+            int spawnRampTicks = hook.ShipSpawnRampTicks;
+            float settledPushScale = hook.ShipSpawnSettledPushScale;
+            float invStepMs = 1f / stepTimeMs;
+
+            float momSq = fleet.FleetMomentum.LengthSquared();
+            Vector2 fleetForward = momSq > 1e-8f
+                ? fleet.FleetMomentum / MathF.Sqrt(momSq)
+                : new Vector2(MathF.Cos(fleet.FleetAngle), MathF.Sin(fleet.FleetAngle));
+
+            Vector2 center = fleet.FleetCenter;
+            Vector2 mousePos = center + fleet.AimTarget;
+
+            Span<Vector2> intImp = count <= 128 ? stackalloc Vector2[count] : new Vector2[count];
+            Span<Vector2> extImp = count <= 128 ? stackalloc Vector2[count] : new Vector2[count];
+            Span<Vector2> alignVelSum = count <= 128 ? stackalloc Vector2[count] : new Vector2[count];
+            Span<int> alignCount = count <= 128 ? stackalloc int[count] : new int[count];
+
+            intImp.Clear();
+            extImp.Clear();
+            alignVelSum.Clear();
+            alignCount.Clear();
+
+            // Pass 1: Per-ship local cursor compaction (external) & saturating centroid cohesion (internal)
+            for (int i = 0; i < count; i++)
+            {
+                if (ships[i].SpawnTicksRemaining > 0)
+                    continue;
+
+                Vector2 pos = ships[i].Position;
+
+                if (compactionRadius > 0.001f && cursorPull > 0f)
+                {
+                    Vector2 toMouse = mousePos - pos;
+                    float distSq = toMouse.LengthSquared();
+                    if (distSq < compactionRadiusSq && distSq > 0.001f)
+                    {
+                        float dist = MathF.Sqrt(distSq);
+                        float pull = cursorPull * (1f - (dist / compactionRadius));
+                        extImp[i] += (toMouse / dist) * (pull * invStepMs);
+                    }
+                }
+
+                if (count >= 3 && cohesionWeight > 0f)
+                {
+                    Vector2 toCenter = center - pos;
+                    float distSq = toCenter.LengthSquared();
+                    if (distSq > 1e-6f)
+                    {
+                        float dist = MathF.Sqrt(distSq);
+                        float mag = cohesionWeight * (dist / (dist + cohesionScale));
+                        intImp[i] += (toCenter / dist) * (mag * invStepMs);
+                    }
+                }
+            }
+
+            // Pass 2: Single-pass pairwise smooth repulsion + radial contact dashpot + local alignment
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 posA = ships[i].Position;
+                Vector2 momA = ships[i].Momentum;
+                int spawnA = ships[i].SpawnTicksRemaining;
+
+                for (int j = i + 1; j < count; j++)
+                {
+                    Vector2 posB = ships[j].Position;
+                    Vector2 momB = ships[j].Momentum;
+                    int spawnB = ships[j].SpawnTicksRemaining;
+                    Vector2 rVec = posB - posA;
+                    float distSq = rVec.LengthSquared();
+
+                    Vector2 midPoint = (posA + posB) * 0.5f;
+                    float localScale = compactionRadius > 0.001f
+                        ? 0.95f + 0.05f * Math.Clamp(Vector2.Distance(midPoint, mousePos) / compactionRadius, 0f, 1f)
+                        : 1f;
+                    float pairD = solidDiameter * localScale;
+
+                    if (distSq < pairD * pairD)
+                    {
+                        Vector2 normal;
+                        float overlap;
+                        float smooth;
+                        if (distSq <= 0.001f)
+                        {
+                            float angle = i * 2.39996323f + j;
+                            normal = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
+                            overlap = pairD;
+                            smooth = 1f;
+                        }
+                        else
+                        {
+                            float dist = MathF.Sqrt(distSq);
+                            normal = rVec / dist;
+                            overlap = pairD - dist;
+                            smooth = 1f - (dist / pairD);
+                        }
+
+                        float dispMag = pushStiffness * overlap * (0.5f + 0.5f * smooth);
+                        if (contactDamping > 0f && spawnA <= 0 && spawnB <= 0)
+                        {
+                            float relVelN = Vector2.Dot(momB - momA, normal);
+                            if (relVelN < 0f)
+                                dispMag += (-relVelN * stepTimeMs) * contactDamping;
+                        }
+
+                        Vector2 rawPush = normal * dispMag;
+                        intImp[i] += AttenuateSpawnPush(-rawPush, spawnA, spawnB, spawnRampTicks, settledPushScale, fleetForward, i, j, out _) * invStepMs;
+                        intImp[j] += AttenuateSpawnPush(rawPush, spawnB, spawnA, spawnRampTicks, settledPushScale, fleetForward, j, i, out _) * invStepMs;
+                    }
+
+                    if (alignWeight > 0f && alignRadius > 0.001f && spawnA <= 0 && spawnB <= 0 && distSq < alignRadiusSq)
+                    {
+                        Vector2 dv = momB - momA;
+                        alignVelSum[i] += dv;
+                        alignCount[i]++;
+                        alignVelSum[j] -= dv;
+                        alignCount[j]++;
+                    }
+                }
+            }
+
+            // Pass 3: Alignment average + exact Newton's 3rd Law zero-mean on settled ships
+            if (alignWeight > 0f)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (alignCount[i] > 0)
+                        intImp[i] += (alignVelSum[i] / alignCount[i]) * alignWeight;
+                }
+            }
+
+            int settledCount = 0;
+            Vector2 sumInt = Vector2.Zero;
+            for (int i = 0; i < count; i++)
+            {
+                if (ships[i].SpawnTicksRemaining <= 0)
+                {
+                    sumInt += intImp[i];
+                    settledCount++;
+                }
+            }
+            if (settledCount >= 2)
+            {
+                Vector2 meanInt = sumInt / settledCount;
+                for (int i = 0; i < count; i++)
+                {
+                    if (ships[i].SpawnTicksRemaining <= 0)
+                        intImp[i] -= meanInt;
+                }
+            }
+
+            // Pass 4: Commit to PendingFlockImpulse & optional fractional position split
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 totalImp = intImp[i] + extImp[i];
+                if (!float.IsFinite(totalImp.X) || !float.IsFinite(totalImp.Y))
+                {
+                    ships[i].PendingFlockImpulse = Vector2.Zero;
+                    continue;
+                }
+
+                if (velocityCoupling < 0.9999f)
+                    ships[i].Position += totalImp * (stepTimeMs * (1f - velocityCoupling));
+
+                ships[i].PendingFlockImpulse = totalImp * velocityCoupling;
+            }
+        }
+
+        private static void RelaxationLegacyPBD(
+            Fleet fleet,
+            Game.API.Common.Models.Hook hook,
+            float solidDiameter,
+            float velocityCoupling,
+            float stepTimeMs)
+        {
+            var ships = fleet.Ships;
+            int count = ships.Count;
 
             float pushStiffness = hook.FlockPushStiffness;
             float cohesionDistance = hook.FlockCohesionDistance;
@@ -46,10 +276,6 @@ namespace Game.Engine.Core.Steering
             float compactionRadius = hook.FlockCursorCompactionRadius;
             float compactionRadiusSq = compactionRadius * compactionRadius;
             float cursorPull = hook.FlockCursorPullStrength;
-            float velocityCoupling = float.IsFinite(hook.FlockVelocityCoupling)
-                ? Math.Clamp(hook.FlockVelocityCoupling, 0f, 1f)
-                : 0f;
-            float stepTimeMs = hook.StepTime > 0 ? hook.StepTime : 40f;
 
             float momSq = fleet.FleetMomentum.LengthSquared();
             Vector2 fleetForward = momSq > 1e-8f
