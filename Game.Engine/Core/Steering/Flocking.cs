@@ -145,8 +145,8 @@ namespace Game.Engine.Core.Steering
                         }
 
                         int spawnB = ships[j].SpawnTicksRemaining;
-                        displacements[i] += AttenuateSpawnPush(-rawPush, spawnA, spawnB, spawnRampTicks, settledPushScale, fleetForward, out float weightA);
-                        displacements[j] += AttenuateSpawnPush(rawPush, spawnB, spawnA, spawnRampTicks, settledPushScale, fleetForward, out float weightB);
+                        displacements[i] += AttenuateSpawnPush(-rawPush, spawnA, spawnB, spawnRampTicks, settledPushScale, fleetForward, i, j, out float weightA);
+                        displacements[j] += AttenuateSpawnPush(rawPush, spawnB, spawnA, spawnRampTicks, settledPushScale, fleetForward, j, i, out float weightB);
                         weights[i] += weightA;
                         weights[j] += weightB;
                     }
@@ -188,6 +188,8 @@ namespace Game.Engine.Core.Steering
             int rampTicks,
             float settledPushScale,
             Vector2 fleetForward,
+            int selfIndex,
+            int otherIndex,
             out float weight)
         {
             if (selfSpawnRem <= 0 && otherSpawnRem <= 0)
@@ -209,10 +211,19 @@ namespace Game.Engine.Core.Steering
 
             // Resolve spawn overlaps strictly laterally along fleetForward so settled ships
             // spread newborns into side pockets rather than ejecting them behind the fleet.
-            rawPush -= fleetForward * Vector2.Dot(rawPush, fleetForward);
+            float rawSq = rawPush.LengthSquared();
+            Vector2 latPush = rawPush - fleetForward * Vector2.Dot(rawPush, fleetForward);
+            if (rawSq > 1e-8f && latPush.LengthSquared() < 1e-4f * rawSq)
+            {
+                float parity = (((selfIndex ^ otherIndex) & 1) == 0) ? 1f : -1f;
+                float order = selfIndex > otherIndex ? 1f : -1f;
+                float sign = parity * order;
+                Vector2 perp = new Vector2(-fleetForward.Y, fleetForward.X);
+                latPush = perp * (sign * MathF.Sqrt(rawSq) * 0.35f);
+            }
 
             weight = 1f;
-            return rawPush;
+            return latPush;
         }
     }
 }

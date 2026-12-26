@@ -25,11 +25,12 @@ namespace Game.API.Common.Models
                     MutualDestructionCooldown = 100,
 
                     ShipAddRadius = 3,
-                    ShipAddMomentumMultiplier = 0.20f,
-                    ShipSpawnCatchupMultiplier = 1.15f,
-                    ShipSpawnRampTicks = 3,
+                    ShipAddMomentumMultiplier = 0.05f,
+                    ShipSpawnCatchupMultiplier = 1.0f,
+                    ShipSpawnRampTicks = 7,
+                    ShipSpawnRampDecay = 0.56f,
                     ShipSpawnSettledPushScale = 0.0f,
-                    ShipSpawnForwardLead = 0.50f,
+                    ShipSpawnForwardLead = 1.70f,
 
                     // source: https://cdn.discordapp.com/attachments/357878752446906378/357892120427626498/uptodate_-_Sheet1.pdf
                     BaseThrust = new[] {
@@ -213,6 +214,7 @@ namespace Game.API.Common.Models
         public float ShipAddMomentumMultiplier { get; set; }
         public float ShipSpawnCatchupMultiplier { get; set; }
         public int ShipSpawnRampTicks { get; set; }
+        public float ShipSpawnRampDecay { get; set; }
         public float ShipSpawnSettledPushScale { get; set; }
         public float ShipSpawnForwardLead { get; set; }
 
