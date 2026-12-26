@@ -55,24 +55,31 @@ namespace Game.API.Common.Models
                     TurnRateMulti = 0.315f,
                     TurnRateRampHalfN = 1.5f,
                     SpeedDip = 0.300f,
-                    BoostTurnRate = 0.0497f,
-                    BoostPeakBase = 48.07f,
+                    BoostTurnRate = 0.040f,
+                    BoostTurnRateMulti = 0.084f,
+                    BoostPeakBase = 56.50f,
                     BoostPeakSlope = 5.99f,
+                    BoostPeakExponent = 0.195f,
+                    BoostSustainRatio = 0.735f,
+                    BoostDecelExponent = 1.35f,
+                    BoostImmediateSurge = true,
+                    BoostSplitUseAimProjection = true,
 
-                    DragAbandoned = 0.98f,
+                    DragAbandoned = 0.975f,
 
                     BoomDrag = 0.92f,
                     BoomLife = 500,
 
-                    BoostCooldownTimeM = 14.0f,
-                    BoostCooldownTimeB = 1080.0f,
+                    BoostCooldownTimeM = 0.0f,
+                    BoostCooldownTimeB = 1000.0f,
 
                     BoostSpeed = 0f,
                     BoostDuration2 = 1000,
                     BoostDuration = 1000,
 
                     AbandonBuffer = 120,
-                    AbandonNoiseVelocity = 0.030f,
+                    AbandonNoiseVelocity = 0.033f,
+                    AbandonNoiseLateralRatio = 0.48f,
                     AbandonNoiseRotation = 0.0004f,
                     AbandonedShipLifespan = 0,
 
@@ -243,9 +250,22 @@ namespace Game.API.Common.Models
         public float TurnRateMulti { get; set; } = 0.315f;
         public float TurnRateRampHalfN { get; set; } = 1.5f;
         public float SpeedDip { get; set; } = 0.300f;
-        public float BoostTurnRate { get; set; } = 0.0497f;
-        public float BoostPeakBase { get; set; } = 48.07f;
+        public float BoostTurnRate { get; set; } = 0.040f;
+        /// <summary>Asymptotic large-fleet boost turn rate (rad/tick) reached via the same hyperbolic ramp as <see cref="TurnRateMulti"/>.</summary>
+        public float BoostTurnRateMulti { get; set; } = 0.084f;
+        public float BoostPeakBase { get; set; } = 56.50f;
+        /// <summary>Legacy logarithmic slope used only when <see cref="BoostPeakExponent"/> &lt;= 0.</summary>
         public float BoostPeakSlope { get; set; } = 5.99f;
+        /// <summary>Power-law exponent in <c>BoostPeakBase * N^(-BoostPeakExponent)</c>. Values &lt;= 0 fall back to legacy logarithmic formula.</summary>
+        public float BoostPeakExponent { get; set; } = 0.195f;
+        /// <summary>Fraction of peak boost speed held during Phase 2 sustained jet burn.</summary>
+        public float BoostSustainRatio { get; set; } = 0.735f;
+        /// <summary>Convexity exponent for Phase 3 boost deceleration: <c>(1 - progress)^BoostDecelExponent</c>.</summary>
+        public float BoostDecelExponent { get; set; } = 1.35f;
+        /// <summary>When true, Phase 1 boost ramps immediately on click tick k=0 via <c>(tBoost + 1) / 5</c> matching original <c>Cell.cpp</c> (<c>ACCELERATION_END = MAX_DASH_TICKS / 5</c>).</summary>
+        public bool BoostImmediateSurge { get; set; } = true;
+        /// <summary>When true, boost splits abandon the rearmost <c>floor(N/2)</c> ships along the unit aim ray (Idea 2 half-space projection). When false, uses legacy Euclidean distance from <c>FleetCenter + AimTarget</c>.</summary>
+        public bool BoostSplitUseAimProjection { get; set; } = true;
 
 
         public int BoomLife { get; set; }
@@ -317,7 +337,7 @@ namespace Game.API.Common.Models
         public bool FlockContinuousSolver { get; set; } = true;
         public float FlockSolidDiameter { get; set; } = 15.2f;
         public float FlockPushStiffness { get; set; } = 0.35f;
-        /// <summary>Dimensionless radial contact dashpot damping opposing closing velocity inside <see cref="FlockSolidDiameter"/> (clamped to [0, 1]).</summary>
+        /// <summary>Dimensionless radial contact dashpot damping opposing closing velocity inside <see cref="FlockSolidDiameter"/> (clamped to [0, 1]). Applied symmetrically to both ships in a pair, so total closing velocity removed per tick is <c>2 * d</c> (0.15 removes 30%/tick).</summary>
         public float FlockContactDamping { get; set; } = 0.15f;
         /// <summary>Local neighbor velocity alignment gain inside <see cref="FlockAlignmentRadius"/> (clamped to [0, 1]).</summary>
         public float FlockAlignmentWeight { get; set; } = 0.20f;
@@ -385,7 +405,9 @@ namespace Game.API.Common.Models
         public int AutoRemoveOnEmptyThreshold { get; set; }
         public uint ExplosionTime { get; set; }
         public int AbandonBuffer { get; set; }
-        public float AbandonNoiseVelocity { get; set; } = 0.030f;
+        public float AbandonNoiseVelocity { get; set; } = 0.033f;
+        /// <summary>Lateral-to-longitudinal amplitude ratio for anisotropic uniform abandoned-ship dispersion noise (clamped to [0, 1]).</summary>
+        public float AbandonNoiseLateralRatio { get; set; } = 0.48f;
         public float AbandonNoiseRotation { get; set; } = 0.0004f;
         public int AbandonedShipLifespan { get; set; } = 0;
         public int EarnedShipDelay { get; set; }
@@ -413,6 +435,39 @@ namespace Game.API.Common.Models
                 return TurnRateMulti;
             float excess = shipCount - 1;
             return baseRate + (TurnRateMulti - baseRate) * (excess / (excess + halfN));
+        }
+
+        /// <summary>
+        /// Computes the unscaled boost peak speed coefficient for <paramref name="shipCount"/> post-split ships.
+        /// Uses <c>BoostPeakBase * N^(-BoostPeakExponent)</c> when <see cref="BoostPeakExponent"/> &gt; 0,
+        /// or falls back to the legacy logarithmic curve <c>BoostPeakBase - BoostPeakSlope * ln(N)</c>.
+        /// </summary>
+        public float CalculateBoostPeak(int shipCount)
+        {
+            int n = System.Math.Max(1, shipCount);
+            float peakBase = float.IsFinite(BoostPeakBase) && BoostPeakBase > 0f ? BoostPeakBase : 56.50f;
+            if (float.IsFinite(BoostPeakExponent) && BoostPeakExponent > 0f)
+                return peakBase * System.MathF.Pow(n, -BoostPeakExponent);
+            float slope = float.IsFinite(BoostPeakSlope) ? BoostPeakSlope : 0f;
+            return System.MathF.Max(1f, peakBase - slope * System.MathF.Log(n));
+        }
+
+        /// <summary>
+        /// Computes the fleet-size-dependent Phase 1-2 boost turn rate (rad/tick), smoothly ramping
+        /// from <see cref="BoostTurnRate"/> at N=1 toward <see cref="BoostTurnRateMulti"/> with half-point <see cref="TurnRateRampHalfN"/>.
+        /// </summary>
+        public float CalculateBoostTurnRate(int shipCount)
+        {
+            float baseRate = float.IsFinite(BoostTurnRate) ? BoostTurnRate : 0.040f;
+            if (shipCount <= 1 || !float.IsFinite(BoostTurnRateMulti) || BoostTurnRateMulti <= 0f)
+                return baseRate;
+            if (float.IsPositiveInfinity(TurnRateRampHalfN))
+                return baseRate;
+            float halfN = float.IsFinite(TurnRateRampHalfN) && TurnRateRampHalfN > 0f ? TurnRateRampHalfN : 0f;
+            if (halfN <= 0f)
+                return BoostTurnRateMulti;
+            float excess = shipCount - 1;
+            return baseRate + (BoostTurnRateMulti - baseRate) * (excess / (excess + halfN));
         }
 
         public Hook Clone()

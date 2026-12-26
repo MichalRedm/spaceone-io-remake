@@ -291,15 +291,33 @@ namespace Game.Engine.Core
             ship.Color = "gray";
             ship.Abandoned = true;
 
-            // Apply slight random translational velocity noise and angular spin noise to each abandoned ship
-            if (World.Hook.AbandonNoiseVelocity > 0)
+            // Apply anisotropic velocity-aligned dispersion noise and angular spin noise to each abandoned ship.
+            // Reproduces the longitudinal-dominated post-split spread of original Spaceone.io while staying deterministic when <= 0.
+            if (float.IsFinite(World.Hook.AbandonNoiseVelocity) && World.Hook.AbandonNoiseVelocity > 0f)
             {
-                float noiseAngle = (float)Random.Shared.NextDouble() * MathF.PI * 2f;
-                float noiseSpeed = (float)Random.Shared.NextDouble() * World.Hook.AbandonNoiseVelocity;
-                ship.Momentum += new Vector2(MathF.Cos(noiseAngle), MathF.Sin(noiseAngle)) * noiseSpeed;
+                float latRatio = float.IsFinite(World.Hook.AbandonNoiseLateralRatio)
+                    ? Math.Clamp(World.Hook.AbandonNoiseLateralRatio, 0f, 1f)
+                    : 0.48f;
+                Vector2 fwd;
+                float momSq = ship.Momentum.LengthSquared();
+                if (momSq > 1e-8f)
+                {
+                    fwd = ship.Momentum / MathF.Sqrt(momSq);
+                }
+                else
+                {
+                    float fleetMomSq = FleetMomentum.LengthSquared();
+                    fwd = fleetMomSq > 1e-8f
+                        ? FleetMomentum / MathF.Sqrt(fleetMomSq)
+                        : new Vector2(MathF.Cos(FleetAngle), MathF.Sin(FleetAngle));
+                }
+                Vector2 perp = new Vector2(-fwd.Y, fwd.X);
+                float dLon = ((float)Random.Shared.NextDouble() * 2f - 1f) * World.Hook.AbandonNoiseVelocity;
+                float dLat = ((float)Random.Shared.NextDouble() * 2f - 1f) * (World.Hook.AbandonNoiseVelocity * latRatio);
+                ship.Momentum += fwd * dLon + perp * dLat;
             }
 
-            if (World.Hook.AbandonNoiseRotation > 0)
+            if (float.IsFinite(World.Hook.AbandonNoiseRotation) && World.Hook.AbandonNoiseRotation > 0f)
             {
                 float sign = Random.Shared.NextDouble() > 0.5 ? 1f : -1f;
                 // Bimodal distribution: guaranteed minimum spin of 25% max, matching original cp5::random() * 0.015 + 0.005 formula
@@ -337,19 +355,75 @@ namespace Game.Engine.Core
                 BoostUntil2 = World.Time + World.Hook.BoostDuration2;
                 BoostStartTime = World.Time;
 
-                Vector2 BoostVector = new Vector2(0, 0);
-                foreach (var ship in Ships) {
-                    BoostVector += ship.Momentum;
-                }
-                BoostVector = Vector2.Normalize(Vector2.Normalize(BoostVector) + Vector2.Multiply(AimTarget, (Single)0.75));
-
-                BoostAngle = MathF.Atan2(BoostVector.Y, BoostVector.X);
+                Vector2 boostMom = Vector2.Zero;
+                int count = Ships.Count;
+                for (int i = 0; i < count; i++)
+                    boostMom += Ships[i].Momentum;
+                float bmSq = boostMom.LengthSquared();
+                Vector2 bvDir = bmSq > 1e-8f ? boostMom / MathF.Sqrt(bmSq) : Vector2.Zero;
+                Vector2 combined = bvDir + AimTarget * 0.75f;
+                BoostAngle = combined.LengthSquared() > 1e-8f ? MathF.Atan2(combined.Y, combined.X) : FleetAngle;
                 isBoostInitial = true;
-                var shipLoss = (int)MathF.Floor(Ships.Count / 2);
-                var Sorter = Ships.OrderByDescending((ship) => Vector2.DistanceSquared(FleetCenter + AimTarget, ship.Position)).Take(shipLoss);
-                foreach (Ship ship in Sorter)
+
+                int shipLoss = count / 2;
+                Span<int> order = count <= 128 ? stackalloc int[count] : new int[count];
+                Span<float> scores = count <= 128 ? stackalloc float[count] : new float[count];
+                Span<bool> abandonMask = count <= 128 ? stackalloc bool[count] : new bool[count];
+                abandonMask.Clear();
+
+                if (World.Hook.BoostSplitUseAimProjection)
                 {
-                    AbandonShip(ship);
+                    Vector2 splitCenter = Vector2.Zero;
+                    for (int i = 0; i < count; i++)
+                        splitCenter += Ships[i].Position;
+                    splitCenter /= count;
+
+                    Vector2 aimDir;
+                    float aimSq = AimTarget.LengthSquared();
+                    if (aimSq > 1e-6f)
+                        aimDir = AimTarget / MathF.Sqrt(aimSq);
+                    else if (bmSq > 1e-8f)
+                        aimDir = bvDir;
+                    else
+                        aimDir = new Vector2(MathF.Cos(FleetAngle), MathF.Sin(FleetAngle));
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        order[i] = i;
+                        scores[i] = Vector2.Dot(Ships[i].Position - splitCenter, aimDir);
+                    }
+                }
+                else
+                {
+                    Vector2 legacyTarget = FleetCenter + AimTarget;
+                    for (int i = 0; i < count; i++)
+                    {
+                        order[i] = i;
+                        scores[i] = -Vector2.DistanceSquared(legacyTarget, Ships[i].Position);
+                    }
+                }
+
+                // Stable insertion sort ascending by score (strict '>' preserves original index order on ties)
+                for (int i = 1; i < count; i++)
+                {
+                    int keyIdx = order[i];
+                    float keyScore = scores[keyIdx];
+                    int j = i - 1;
+                    while (j >= 0 && scores[order[j]] > keyScore)
+                    {
+                        order[j + 1] = order[j];
+                        j--;
+                    }
+                    order[j + 1] = keyIdx;
+                }
+
+                for (int k = 0; k < shipLoss; k++)
+                    abandonMask[order[k]] = true;
+
+                for (int i = count - 1; i >= 0; i--)
+                {
+                    if (abandonMask[i])
+                        AbandonShip(Ships[i]);
                 }
             }
 
@@ -375,7 +449,9 @@ namespace Game.Engine.Core
                 }
 
                 // Advance FleetAngle smoothly towards target
-                float fleetMaxTurnRate = isBoosting ? World.Hook.BoostTurnRate : World.Hook.CalculateTurnRate(Ships.Count);
+                float fleetMaxTurnRate = isBoosting
+                    ? World.Hook.CalculateBoostTurnRate(Ships.Count)
+                    : World.Hook.CalculateTurnRate(Ships.Count);
                 float clampedFleetDelta = Math.Clamp(fleetAngleDiff, -fleetMaxTurnRate, fleetMaxTurnRate);
                 FleetAngle += clampedFleetDelta;
             }
