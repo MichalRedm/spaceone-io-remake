@@ -133,7 +133,7 @@ class RemakeSteering:
             fleet_diff = _wrap_angle(angle - state.fleet_angle)
             if abs(fleet_diff) > 0.001:
                 state.fleet_turn_sign = 1.0 if fleet_diff >= 0.0 else -1.0
-            fleet_max_turn = hook.boost_turn_rate if is_boosting else hook.turn_rate
+            fleet_max_turn = hook.boost_turn_rate if is_boosting else hook.calculate_turn_rate(len(state.ships))
             state.fleet_angle += _clamp(fleet_diff, -fleet_max_turn, fleet_max_turn)
         elif state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y > 0.001:
             state.fleet_angle = math.atan2(state.fleet_mom_y, state.fleet_mom_x)
@@ -186,6 +186,7 @@ class RemakePropulsion:
 
     def apply(self, state: FleetState, hook: HookConfig, is_boosting: bool) -> None:
         fleet_size = max(1, len(state.ships))
+        cruise_turn_rate = hook.calculate_turn_rate(fleet_size)
         scale = hook.base_thrust_converter * hook.max_momentum_coefficient * (1.0 - state.burden)
         v_peak = (hook.boost_peak_base - hook.boost_peak_slope * math.log(fleet_size)) * scale
         elapsed_ms = state.time_ms - (state.boost_until - hook.boost_duration)
@@ -214,11 +215,12 @@ class RemakePropulsion:
                 else:
                     decel_prog = (t_boost - 9.0) / 15.0
                     eff_speed = v_sustain - (v_sustain - base_cruise) * decel_prog
-                    max_turn = hook.boost_turn_rate + (hook.turn_rate - hook.boost_turn_rate) * decel_prog
+                    max_turn = hook.boost_turn_rate + (cruise_turn_rate - hook.boost_turn_rate) * decel_prog
             else:
                 turn_frac = abs(angle_diff) / math.pi
-                eff_speed = base_cruise * (1.0 - hook.speed_dip * turn_frac)
-                max_turn = hook.turn_rate
+                speed_dip = _clamp(hook.speed_dip, 0.0, 0.95) if math.isfinite(hook.speed_dip) else 0.0
+                eff_speed = base_cruise * (1.0 - speed_dip * turn_frac)
+                max_turn = cruise_turn_rate
 
             was_spawning = False
             if ship.spawn_ticks_remaining > 0 and hook.ship_spawn_ramp_ticks > 0:
@@ -362,7 +364,7 @@ class RemakePositionPBDFlocking:
         comp_r = hook.flock_cursor_compaction_radius
         comp_r_sq = comp_r * comp_r
         cursor_pull = hook.flock_cursor_pull_strength
-        vel_coupling = _clamp(hook.flock_velocity_coupling, 0.0, 1.0)
+        vel_coupling = _clamp(hook.flock_velocity_coupling, 0.0, 1.0) if math.isfinite(hook.flock_velocity_coupling) else 0.0
         step_ms = float(hook.step_time if hook.step_time > 0 else 40)
 
         mom_sq = state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y
@@ -620,8 +622,7 @@ class RemakeAddShipLifecycle:
             avg_vy = sum(s.vy for s in state.ships) / n
             forward_lead = hook.ship_spawn_forward_lead if math.isfinite(hook.ship_spawn_forward_lead) else 0.0
             init_mom_mult = hook.ship_add_momentum_multiplier
-            if not math.isfinite(init_mom_mult) or init_mom_mult < 0.0:
-                init_mom_mult = 0.0
+            init_mom_mult = _clamp(init_mom_mult, 0.0, 1.0) if math.isfinite(init_mom_mult) else 0.0
             lead_x = avg_vx * (step_ms * forward_lead)
             lead_y = avg_vy * (step_ms * forward_lead)
             mom_sq = avg_vx * avg_vx + avg_vy * avg_vy

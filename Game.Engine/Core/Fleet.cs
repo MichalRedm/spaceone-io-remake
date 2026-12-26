@@ -196,8 +196,7 @@ namespace Game.Engine.Core
                     ? World.Hook.ShipSpawnForwardLead
                     : 0f;
                 float initMomentumMult = World.Hook.ShipAddMomentumMultiplier;
-                if (!float.IsFinite(initMomentumMult) || initMomentumMult < 0f)
-                    initMomentumMult = 0f;
+                initMomentumMult = float.IsFinite(initMomentumMult) ? Math.Clamp(initMomentumMult, 0f, 1f) : 0f;
                 Vector2 leadOffset = avgMomentum * (stepTimeMs * forwardLead);
 
                 ship.Position = avgPosition + leadOffset;
@@ -376,7 +375,7 @@ namespace Game.Engine.Core
                 }
 
                 // Advance FleetAngle smoothly towards target
-                float fleetMaxTurnRate = isBoosting ? World.Hook.BoostTurnRate : World.Hook.TurnRate;
+                float fleetMaxTurnRate = isBoosting ? World.Hook.BoostTurnRate : World.Hook.CalculateTurnRate(Ships.Count);
                 float clampedFleetDelta = Math.Clamp(fleetAngleDiff, -fleetMaxTurnRate, fleetMaxTurnRate);
                 FleetAngle += clampedFleetDelta;
             }
@@ -424,7 +423,12 @@ namespace Game.Engine.Core
                     ship.AngleMovement = MathF.Atan2(ship.Momentum.Y, ship.Momentum.X);
                 }
 
-                float baseThrust = (BaseThrust[Ships.Count] * BaseThrustConverter);
+                int baseThrustIdx = BaseThrust != null && BaseThrust.Length > 1
+                    ? Math.Clamp(Ships.Count, 1, BaseThrust.Length - 1)
+                    : 0;
+                float baseThrust = BaseThrust != null && BaseThrust.Length > 0
+                    ? BaseThrust[baseThrustIdx] * BaseThrustConverter
+                    : 0f;
                 ship.ThrustAmount = baseThrust * (1 - Burden);
 
                 ship.Mode = (byte)

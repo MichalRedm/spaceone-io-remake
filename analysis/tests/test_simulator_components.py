@@ -273,3 +273,50 @@ def test_spawn_exponential_ringdown_and_n1_to_n2_collinear_settling() -> None:
         leg_vr.append(nb_l.vx / (sum(s.vx for s in settled_l) / len(settled_l)))
         st_leg = sim.step(st_leg, ctrl, legacy_hook)
     assert leg_vr[2] == pytest.approx(1.15, abs=0.04)
+
+
+def test_calculate_turn_rate_ramps_from_n1_to_multi_and_handles_legacy_override() -> None:
+    hook = HookConfig()
+    assert hook.calculate_turn_rate(1) == pytest.approx(0.150, abs=1e-6)
+    assert hook.calculate_turn_rate(0) == pytest.approx(0.150, abs=1e-6)
+    assert hook.calculate_turn_rate(2) == pytest.approx(0.216, abs=1e-3)
+    assert hook.calculate_turn_rate(6) == pytest.approx(0.2769, abs=1e-3)
+    assert hook.calculate_turn_rate(20) == pytest.approx(0.3029, abs=1e-3)
+    assert hook.calculate_turn_rate(100) < hook.turn_rate_multi
+
+    # Legacy override disables multi-ship ramp cleanly
+    legacy = HookConfig(turn_rate=0.1393, turn_rate_multi=0.0)
+    for n in (1, 2, 6, 20):
+        assert legacy.calculate_turn_rate(n) == pytest.approx(0.1393, abs=1e-6)
+
+    # Non-finite or zero ramp half-N falls back safely
+    step_hook = HookConfig(turn_rate=0.150, turn_rate_multi=0.315, turn_rate_ramp_half_n=0.0)
+    assert step_hook.calculate_turn_rate(1) == pytest.approx(0.150, abs=1e-6)
+    assert step_hook.calculate_turn_rate(2) == pytest.approx(0.315, abs=1e-6)
+
+    nan_hook = HookConfig(turn_rate=float("nan"), turn_rate_multi=float("nan"))
+    assert nan_hook.calculate_turn_rate(5) == pytest.approx(0.150, abs=1e-6)
+
+    inf_half_hook = HookConfig(turn_rate=0.150, turn_rate_multi=0.315, turn_rate_ramp_half_n=float("inf"))
+    assert inf_half_hook.calculate_turn_rate(10) == pytest.approx(0.150, abs=1e-6)
+
+
+def test_nonfinite_flock_velocity_coupling_and_spawn_mult_clamped_safely() -> None:
+    bad_hook = HookConfig(
+        flock_solid_diameter=20.0,
+        flock_push_stiffness=0.5,
+        flock_velocity_coupling=float("nan"),
+        ship_add_momentum_multiplier=2.5,
+        speed_dip=float("nan"),
+    )
+    sim = make_remake_mirror_simulator()
+    s0 = _overlapping_pair_state(bad_hook.step_time)
+    nxt = sim.step(s0, TickControl(aim_target_x=300.0, aim_target_y=0.0, add_ships=1), bad_hook)
+    assert len(nxt.ships) == 3
+    for s in nxt.ships:
+        assert np.isfinite(s.x) and np.isfinite(s.y)
+        assert np.isfinite(s.vx) and np.isfinite(s.vy)
+        assert s.flock_vx == 0.0 and s.flock_vy == 0.0
+    new_ship = max(nxt.ships, key=lambda s: s.ship_id)
+    v_settled = 8.4 / bad_hook.step_time
+    assert np.hypot(new_ship.vx, new_ship.vy) <= v_settled * 1.15

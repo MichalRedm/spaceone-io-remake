@@ -12,21 +12,27 @@ Entity movement is governed by **bounded angular turn-rate kinematics with cruis
    $$\theta_{v, t} = \operatorname{atan2}(v_{y, t}, v_{x, t})$$
    $$\Delta\theta_t = \operatorname{wrap}_{[-\pi, \pi]}(\theta_{\text{target}} - \theta_{v, t})$$
 
-2. **Turn Rate Limit**:
-   $$\Delta\theta_{\text{clamped}} = \operatorname{clamp}(\Delta\theta_t, -\omega_{\max}, +\omega_{\max})$$
+2. **Turn Rate Limit (Fleet-Size Dependent, `Hook.CalculateTurnRate`)**:
+   $$\Delta\theta_{\text{clamped}} = \operatorname{clamp}(\Delta\theta_t, -\omega_{\max}(N), +\omega_{\max}(N))$$
    $$\theta_{v, t+1} = \theta_{v, t} + \Delta\theta_{\text{clamped}}$$
-   where $\omega_{\max} = 0.1393\text{ rad/tick}$ ($\approx 7.98^\circ\text{/tick} = 199.5^\circ\text{/s}$) during cruise, and $\omega_{\max, \text{boost}} = 0.0497\text{ rad/tick}$ ($\approx 2.85^\circ\text{/tick} = 71.2^\circ\text{/s}$) during boost.
+   where during cruise:
+   $$\omega_{\max}(N) = \begin{cases}
+   \omega_{\text{base}}, & N \le 1 \text{ or } \omega_{\text{multi}} \le 0 \\
+   \omega_{\text{base}} + (\omega_{\text{multi}} - \omega_{\text{base}}) \cdot \frac{N - 1}{(N - 1) + N_{1/2}}, & N > 1
+   \end{cases}$$
+   with `TurnRate` ($\omega_{\text{base}} = 0.150\text{ rad/tick}$), `TurnRateMulti` ($\omega_{\text{multi}} = 0.315\text{ rad/tick}$), and `TurnRateRampHalfN` ($N_{1/2} = 1.5$), giving $N=1: 0.150$, $N=2: 0.216$, $N=6: 0.277$, $N=20: 0.303\text{ rad/tick}$. During boost, $\omega_{\max, \text{boost}} = 0.0497\text{ rad/tick}$ ($\approx 2.85^\circ\text{/tick} = 71.2^\circ\text{/s}$), linearly interpolating back to $\omega_{\max}(N)$ in Phase 3.
 
 3. **Cruise Speed & Dynamic Speed Attenuation**:
    $$s_{t+1} = V_{\text{cruise}}(N) \cdot \left(1.0 - c_{\text{dip}} \cdot \frac{|\Delta\theta_t|}{\pi}\right)$$
-   where $c_{\text{dip}} = 0.4036$ (max $40.4\%$ speed dip on complete $180^\circ$ U-turn).
+   where $c_{\text{dip}} = 0.300$ (`Hook.SpeedDip`, finite-clamped to $[0, 0.95]$; max $30.0\%$ speed dip on complete $180^\circ$ U-turn).
 
 4. **3-Phase Kinematic Boost Envelope ($T_{\text{boost}} = 25\text{ ticks} = 1000\text{ ms}$)**:
-   $$V_{\text{peak}}(N) = 40.12 - 5.00 \cdot \ln(N) \quad [\text{px/tick}]$$
+   $$V_{\text{peak}}(N) = \left(48.07 - 5.99 \cdot \ln(N)\right) \cdot \text{BaseThrustConverter} \cdot \text{MaxMomentumCoefficient} \cdot (1 - \text{Burden})$$
+   *(Rescaled by $0.0024 / 0.0020032 = 1.19808\times$ in PR 5 to keep Remake-unit boost speeds invariant under unity viewport converters until the dedicated boost PR.)*
    $$s(t, N) = \begin{cases}
    V_{\text{cruise}}(N) + \left(V_{\text{peak}}(N) - V_{\text{cruise}}(N)\right) \cdot \left(\frac{t}{4}\right), & 0 \le t \le 4 \quad (0 - 160\text{ ms, Surge Ramp}) \\
    0.77 \cdot V_{\text{peak}}(N), & 5 \le t \le 9 \quad (200 - 360\text{ ms, Sustained Burn}) \\
-   0.77 \cdot V_{\text{peak}}(N) - \left(0.77 \cdot V_{\text{peak}}(N) - 0.5 \cdot V_{\text{cruise}}(N)\right) \cdot \left(\frac{t - 9}{15}\right), & 10 \le t \le 24 \quad (400 - 1000\text{ ms, Deceleration})
+   0.77 \cdot V_{\text{peak}}(N) - \left(0.77 \cdot V_{\text{peak}}(N) - V_{\text{cruise}}(N)\right) \cdot \left(\frac{t - 9}{15}\right), & 10 \le t \le 24 \quad (400 - 1000\text{ ms, Deceleration})
    \end{cases}$$
 
    - **Client Visual Synchronization (`renderedObject.ts`, `ship.ts`, `emitters.json`)**:
@@ -52,19 +58,20 @@ Extracted from over **3.8M ship frames**, **413k food orbs**, and **112k laser s
 - **Physical Radiuses**: Ship hitbox radius $r_{\text{ship}} = 20\text{ units}$, Bullet radius $r_{\text{bullet}} = 30\text{ units}$, Food radius $r_{\text{food}} = 10\text{ units}$.
 
 ### Measured Velocity Profile vs. Fleet Size ($N$)
+*(PR 5 `BaseThrust[N]` values below; historical pre-PR-5 values were `13.600, 11.799, 10.857, 9.778, 8.483, 7.359`.)*
 | Fleet Size $N$ | Empirical Cruise ($px/\text{tick}$) | World Speed ($px/\text{s}$) | Dash Speed ($px/\text{s}$) | `BaseThrust[N]` Table Value |
 | :--- | :--- | :--- | :--- | :--- |
-| **1** | $13.60$ | $340.0$ | $642.7$ | $13.600$ |
-| **2** | $13.04$ | $326.0$ | $549.4$ | $11.799$ |
-| **3** | $12.04$ | $301.0$ | $509.9$ | $10.857$ |
-| **5** | $11.31$ | $282.8$ | $500.0$ | $9.778$ |
-| **10** | $10.00$ | $250.0$ | $403.1$ | $8.483$ |
-| **20** | $9.22$ | $230.5$ | $325.0$ | $7.359$ |
+| **1** | $14.37$ | $359.3$ | $642.7$ | $14.430$ |
+| **2** | $13.81$ | $345.3$ | $549.4$ | $14.190$ |
+| **3** | $12.98$ | $324.5$ | $509.9$ | $13.000$ |
+| **5** | $11.56$ | $289.0$ | $500.0$ | $11.607$ |
+| **10** | $9.93$ | $248.3$ | $403.1$ | $10.012$ |
+| **20** | $8.53$ | $213.3$ | $325.0$ | $8.498$ |
 
 ### Projectile Velocity, Lifespan & Cooldown
-- **Empirical Velocity Scaling**: Bullets follow a power-law relationship $V_{\text{bullet}}(N) = 41.00 \cdot N^{-0.2633}\text{ px/tick}$ ($1025.0 \cdot N^{-0.2633}\text{ px/s}$ at $25\text{ Hz}$).
-- **Speed Ratio Model**: $R(N) = \frac{V_{\text{bullet}}(N)}{V_{\text{ship}}(N)} = 3.015 \cdot N^{-0.0561}$ (ranges from $3.015\times$ at $N=1$ down to $2.30\times$ at $N=100$, median $\approx 2.33\times$).
-- **Scale Factor Invariant**: `Hook.ShotThrustConverter = 0.00156f` guarantees $\text{ShotThrustConverter} \times 10 = \text{BaseThrustConverter} \times \text{MaxMomentumCoefficient} = 0.0156$, preserving exact $100.0\%$ authentic bullet-to-ship velocity ratios across all fleet sizes.
+- **Empirical Velocity Scaling**: Bullets follow a power-law relationship $V_{\text{bullet}}(N) = 49.12 \cdot N^{-0.2633}$ (rescaled from legacy $41.00$ by $0.00156 / 0.0013021 = 1.198065\times$ to preserve Remake-unit bullet speeds under unity viewport converters until the boost/split PR).
+- **Speed Ratio Model**: $R(N) = \frac{V_{\text{bullet}}(N)}{V_{\text{ship}}(N)} \approx 2.3\times - 3.0\times$ across fleet sizes.
+- **Unity Viewport Scale Factor Invariant (PR 5)**: `Hook.BaseThrustConverter = 0.0020032f` and `Hook.ShotThrustConverter = 0.0013021f` guarantee $\text{ShotThrustConverter} \times 10 \approx \text{BaseThrustConverter} \times 6.5 = 0.013021$ and $\text{BaseThrustConverter} \times 6.5 \times 40 = 0.520832 \approx 1000 / 1920$ (converter-to-viewport ratio `0.999997`).
 - **Lifespan**: Empirical sublinear table `Hook.BulletLifeTable[N]` ($N=1: 1560\text{ ms}, N=3: 1840\text{ ms}, N=10: 2240\text{ ms}, N=20: 2640\text{ ms}, N=45: 3040\text{ ms}$), with linear regression fallback $\tau_{\text{life}} = \text{BulletLifeB} + \text{BulletLifeM} \cdot N = 1985\text{ ms} + 25\text{ ms} \cdot N$.
 - **Cooldown**: Exact empirical discrete closed-form formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor \text{ ticks}$ ($\tau_{\text{cooldown}} = K(N) \cdot 40\text{ ms}$), verified across 4,467 cooldown cycles and 36,389 step frames (100.00% exact match). ($N=1: 560\text{ ms}, N=3: 640\text{ ms}, N=5,6: 720\text{ ms}, N=10: 880\text{ ms}, N=20: 1240\text{ ms}, N=50: 2320\text{ ms}$).
 
@@ -127,10 +134,9 @@ Future physics tuning will follow a modular, isolated sequence:
    - **Spawn "Shootback", Dead-Reckoning Lead & Lateral PBD Isolation (`Hook.cs`, `Fleet.cs`, `Ship.cs`, `Flocking.cs`)**: Newly spawned ships joining an existing fleet (`Ships.Count > 0`) spawn with zero random box jitter (`ShipAddRadius` applies only to initial `Ships.Count == 0` fleet spawns) at the arithmetic centroid plus a dead-reckoning forward lead $\beta \cdot \mathbf{V}_{\text{fl}} \cdot \text{StepTime}$ (`World.Hook.StepTime > 0 ? World.Hook.StepTime : 40`, default $40\text{ ms}$) via `Hook.ShipSpawnForwardLead` ($1.70\text{f}$), initial velocity `Hook.ShipAddMomentumMultiplier` ($0.05\times$), wrapped heading `MathF.Atan2(avgMomentum.Y, avgMomentum.X)`, and `SpawnTicksRemaining = Hook.ShipSpawnRampTicks` ($7$ ticks / $280\text{ ms}$). Direct inspection of `reference/space1-original/client/wasm-src/Cell.cpp` (`INTERP_TIME = 100 ms`, recursive EMA) shows settled original ships visually trail wire coordinates by $2.5\text{ ticks}$, whereas newborns initialize at `m_fOld = m_fNew = pos(0)` ($0\text{ ms}$ lag), popping into the front half (`+8.94` to `+12.37 mVW`) and sweeping back geometrically. Because the remake client forward dead-reckons (`interpolator.ts`, $0\text{ ms}$ lag), `Ship.Think()` applies an exponential EMA ramp $1 - (1 - m_0) \cdot r^{k+1}$ using `Hook.ShipSpawnRampDecay` ($0.56\text{f}$; falls back to legacy 2-phase smoothstep + `ShipSpawnCatchupMultiplier` $1.0\text{f}$ when `ShipSpawnRampDecay <= 0` or `>= 1`), floors the velocity-coupled flock impulse cap at `baseCruiseSpeed` while spawning (`wasSpawning`), and adds a deterministic anti-symmetric perpendicular tie-breaker for collinear overlaps (eliminating the `N=1->2` backward cliff). Across `950` clean births (`10` recordings), 60 FPS rendered `mVW` RMSE drops from `4.689` → **`0.778 mVW`** (`N >= 4`: `4.338` → **`0.442 mVW`**, `N=6..10`: **`0.343 mVW`**, `v_ratio RMSE = 0.022`, `0%` backmost for `N >= 3`). While `SpawnTicksRemaining > 0`, `Flocking.Relaxation` skips cursor compaction and straggler cohesion for spawning ships, attenuates pairwise PBD push onto settled ships by `Hook.ShipSpawnSettledPushScale` ($0.0$ by default), and strips longitudinal projection along `FleetMomentum` on newborns.
    - **Straggler Cohesion ($D_{\text{coh}}, w_{\text{coh}}$)**: Soft inward pull for ships separated beyond $D_{\text{coh}} = 80.0\text{ px}$ with $w_{\text{coh}} = 0.0056$.
    - **Collision Rate**: Reduced from $66.9\%$ (baseline) and $29.0\%$ (angular Boids) down to $3.2\%$ in 25-step turning rollouts (`analysis/datasets/flocking_model_benchmark_results.json`).
-4. **Phase 4: Global Game Pacing & Viewport Alignment (Completed)**:
-   - **Historical Measurement Baseline**: A previous playback measurement treated $1920.0 \times 1080.0\text{ units}$ ($16:9$) and $V_{\text{bullet, orig}} = 1025.0\text{ px/s}$ as the reference, yielding `Hook.BaseThrustConverter = 0.002f` and `Hook.ShotThrustConverter = 0.0013f`. This calibration is now superseded as an implementation setting, but remains the comparison point for future measurement work.
-   - **Current Video-Observed Rescaling (`Hook.cs`)**: Visual comparison against original-game recordings indicates that the previous values are too slow. The remake now uses `Hook.BaseThrustConverter = 0.0024f` and `Hook.ShotThrustConverter = 0.00156f` (a uniform $1.2\times$ increase), preserving the velocity-ratio invariant $\text{ShotThrustConverter} \times 10 = \text{BaseThrustConverter} \times 6.5 = 0.0156$.
-   - **Measurement Follow-up (Required)**: The discrepancy between the earlier playback-derived values and the higher video-observed speeds has not yet been explained. Re-run the velocity measurement with a validated coordinate-space, frame-timing, and viewport-scaling pipeline before treating either calibration as authoritative ground truth.
+4. **Phase 4: Global Game Pacing & Viewport Alignment (Resolved in PR 5)**:
+   - **Why the Previous $1.20\times$ Discrepancy Occurred**: The legacy `BaseThrust[N]` table (`13.60 * N^(-0.205)`) was ~6% low at `N=1` and ~16–20% low for `N=2..30`, which caused Phase 4 to bump `BaseThrustConverter` `0.0020 → 0.0024` (making `N=1` `+13.4%` too fast at `212.2` vs `187.1 mVW/s` and splitting velocity vs. spatial scale by `1.198×`).
+   - **Unity Calibration (`Hook.cs`)**: PR 5 refits `BaseThrust[1..100]` to unbiased `|dx|/5` straight cruise across 17 archived recordings (`[1]=14.430f, [2]=14.190f, [3]=13.000f`, `[n]=19.2263*(n+1.70)^(-0.2653)` for `n=4..100`) and sets `BaseThrustConverter = 0.0020032f` and `ShotThrustConverter = 0.0013021f` (unity ratio `0.999997`). `ShotThrust[0..100]` (+ `49.12f` fallback) and `BoostPeakBase`/`BoostPeakSlope` (`48.07f`/`5.99f`) were rescaled by `1.198×` to keep Remake-unit bullet and boost speeds unchanged until the dedicated boost/split PR.
 
 ---
 
@@ -157,4 +163,8 @@ The following quantitative findings were uncovered using the `analysis/` physics
    - The original WASM C++ source (`reference/space1-original/client/wasm-src/GameRendering.cpp:394-395`) hardcodes `f = 1;` immediately after the legacy Agar.io power-law expression, and `GameRendering.h:71` scales purely by screen resolution (`max(height / 1080.0, width / 1920.0)`). Alive-player zoom in original Spaceone.io was constant `1.0` regardless of fleet size $N$ (only spectator mode uses `m_SpecCamera.zoom`), matching the remake's constant `zoom = 1000` in `Game.Engine/wwwroot/src/core/game.ts`.
 6. **Subtle 1-Tick Boost Activation Asymmetry (`Fleet.cs` vs. `Ship.cs`)**:
    - Discovered by the C# $\leftrightarrow$ Python Golden-Trace Parity Gate: `Fleet.Think()` evaluates `isBoosting = World.Time < BoostUntil` *before* updating `BoostUntil` on trigger, whereas `Ship.Think()` re-evaluates it *after*, skipping `SpeedDip` on the activation tick itself.
+7. **Unified Movement, Unity Converters & Fleet-Size Turn Rate (Calibrated in PR 5)**:
+   - Refit `Hook.BaseThrust[1..100]`, restored unity viewport converters (`BaseThrustConverter = 0.0020032f`, `ShotThrustConverter = 0.0013021f`, `ratio = 0.999997`), and introduced `Hook.CalculateTurnRate(int shipCount)` (`TurnRate = 0.150f`, `TurnRateMulti = 0.315f`, `TurnRateRampHalfN = 1.5f`, `SpeedDip = 0.300f`).
+   - *Benchmarks (`run_movement_benchmark.py`, 17 recordings)*: Straight-cruise RMSE across 33 `N` values dropped `0.4485 → 0.0973 orig px/tick` (`5.84 → 1.267 mVW/s`; `N=1` error `+13.40% → +0.43%`). Out-of-sample 15-tick turning rollout `H15` across `107` held-out test windows dropped **`39.30 → 19.92 orig px`** (`20.47 → 10.38 mVW`, **-49.3%**; `N=1: 30.27 → 21.02`, `N=2..4: 48.43 → 32.01`, `N=5..10: 42.02 → 18.65`, `N=11+: 27.96 → 9.04`).
+   - *Cross-checks*: Spawn shootback rendered `mVW` RMSE improved further (`0.778 → 0.582` all `N`, `N=2: 1.787 → 0.943`, `N >= 4: 0.461`, `N=6..10: 0.344`). 18-slice flocking benchmark improved `H10` (`17.94 → 13.378`), `speed_cv_abs_error_2tick` (`0.0238 → 0.0182`), and `overlap` (`0.0189 → 0.0172`); `rdf_wasserstein` (`7.025`) and `nn_dist_wasserstein` (`4.966`) reflect removal of the artificial `1.198×` velocity-scale inflation (spatial `FlockSolidDiameter` remains queued for PR 6). Digital Twin `2LTLT1~F` `90..102s` achieved `H10 = 4.58 orig px` (`H25 = 11.03`). All 10/10 parity scenarios pass (`max_pos_err <= 6.37e-5`, `max_vel_err <= 1.07e-6`).
 
