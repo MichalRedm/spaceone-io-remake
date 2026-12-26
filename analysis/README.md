@@ -28,7 +28,7 @@ analysis/
 │   └── observation_operator.py                  # int32 truncation + original 100 ms lerp / remake dead-reckoning
 ├── telemetry/regime_slicer.py                   # Session-split slicer across 6 canonical physics regimes
 ├── simulator/                                   # Composable Python fleet simulator mirroring World.StepAt
-├── bridge/                                      # Headless C# Game.Engine bridge & 6-scenario Golden-Trace Parity Gate
+├── bridge/                                      # Headless C# Game.Engine bridge & 10-scenario Golden-Trace Parity Gate
 ├── metrics/scorecard.py                         # Layered scorecard (1-step AIC/BIC, W1 RDF/NN, CV, chatter, 60 FPS mVW)
 ├── identification/                              # Katz/Lukeman force maps, weak-form WSINDy, two-stage optimizer
 ├── recorder_bridge/digital_twin.py              # Clip miner + Digital Twin .s1rec + ffmpeg hstack/overlay comparator
@@ -135,13 +135,15 @@ Physics reconstruction progresses in strict isolated stages using the Hybrid Dua
 - **Cooldown Times**: Calibrated to exact discrete formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor\text{ ticks}$ ($\tau = K(N) \cdot 40\text{ ms}$) verified across 4,467 cooldown events (`analysis/datasets/shot_cooldown_experiment_results.json`).
 - **Tick Frequency**: Fixed 25 Hz ($40\text{ ms}$) protocol synchronization.
 
-### Phase 2: Core Movement Model (Model B) — IMPLEMENTED & PARITY-VERIFIED
-- Single-ship ($N=1$) straight cruise, turn, speed-dip, and 3-phase boost physics are implemented in `Game.Engine` and mirrored in `analysis/simulator/` with `< 1e-3` C# ↔ Python golden-trace parity across 6 canonical scenarios.
+### Phase 2: Core Movement Model (Model B) — CALIBRATED & PARITY-VERIFIED (PR 5)
+- Single-ship and multi-ship cruise (`BaseThrust[1..100]`), unity viewport converters (`BaseThrustConverter = 0.0020032`, `ShotThrustConverter = 0.0013021`, ratio `0.999997`), fleet-size turn rate (`Hook.CalculateTurnRate`, `TurnRate = 0.150`, `TurnRateMulti = 0.315`, `TurnRateRampHalfN = 1.5`), and `SpeedDip = 0.300` are implemented in `Game.Engine` and mirrored in `analysis/simulator/` with `< 1e-3` C# ↔ Python golden-trace parity across 10 canonical scenarios.
+- `run_movement_benchmark.py` verifies unbiased `|dx|/5` cruise RMSE (`0.4485 → 0.0973 orig px/tick`) and held-out 15-tick turning rollout `H15` (`39.30 → 19.92 orig px`, -49.3% across 107 test windows).
 - `compare_trajectories.py` and `model_tuner.py` drive rollouts from server-latched true `dbf` unit aim direction (with optional `--input-mode bft` legacy comparison; note `bft` is the `90°`-perpendicular front bar, NOT cursor offset).
 
 ### Phase 3: Fleet Swarm & Follower Dynamics — ACTIVE
 - De-jittered clock reconstruction (`analysis/lag/`), regime slicing (`analysis/telemetry/`), layered game-feel scorecards (`analysis/metrics/`), Katz/Lukeman anisotropic force maps + WSINDy identification (`analysis/identification/`), and Digital Twin side-by-side MP4 comparison (`analysis/recorder_bridge/`) are in place.
-- Live gameplay tuning (velocity-coupled flocking, scaling `60px`/`100px` radii into remake units, and original `zoom(N)`) is queued for a dedicated follow-up `tune/...` PR backed by this framework.
+- Velocity-coupled flocking (PR #149) and exponential EMA spawn shootback ringdown (PR #150) are merged; individual in-flock swarm dynamics (PR 6) and boost/split tuning + retiring `AbandonNoiseVelocity` (PR 7) are next.
 
-### Phase 4: Viewport, Camera & Visual Pacing — QUEUED
-- Harmonize client camera FOV (`zoom(N)`), rendering scale, and sprite proportions once the flocking physics follow-up lands.
+### Phase 4: Viewport, Camera & Visual Pacing — RESOLVED
+- Alive-player camera zoom was verified constant `1.0` in `GameRendering.cpp:394-395` (PR #147), matching the remake's `zoom = 1000`.
+- The Phase 4 `1.20×` velocity/viewport mismatch was resolved in PR 5 by refitting `BaseThrust[1..100]` and restoring unity converters (`BaseThrustConverter = 0.0020032`, `ShotThrustConverter = 0.0013021`).

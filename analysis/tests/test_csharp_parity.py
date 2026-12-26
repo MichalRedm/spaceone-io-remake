@@ -9,7 +9,7 @@ from analysis.bridge.verify_parity import run_golden_parity_suite
 
 def test_golden_trace_parity_matches_csharp_engine_within_1e_3() -> None:
     report = run_golden_parity_suite(tolerance=1e-3)
-    assert len(report["scenarios"]) == 9
+    assert len(report["scenarios"]) == 10
     for sc in report["scenarios"]:
         assert sc["passed"] is True, (
             f"Parity failed for {sc['name']}: "

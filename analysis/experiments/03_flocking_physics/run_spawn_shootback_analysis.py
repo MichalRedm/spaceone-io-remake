@@ -243,17 +243,24 @@ def analyze_spawn_shootback(max_files: int = 10, max_packets: int = 15000) -> di
 
                 rlo_mvw: list[float] = []
                 v_rend: list[float] = []
+                rlo_ok = True
                 for k in range(9):
                     f = frames[i + k]
                     si = [f["cell_ids"].index(c) for c in common]
                     sv = np.mean([f["velocities"][x] for x in si], axis=0)
-                    fwd = sv / np.linalg.norm(sv)
+                    sv_norm = float(np.linalg.norm(sv))
+                    if sv_norm < 1e-9:
+                        rlo_ok = False
+                        break
+                    fwd = sv / sv_norm
                     rlo_mvw.append(scaler.to_mvw(float(np.dot(nb_r[k] - s_rmean[k], fwd)), UnitSpace.ORIGINAL_PX))
                     if k < 8:
                         ds_s = float(np.dot(s_rmean[k + 1] - s_rmean[k], fwd))
                         ds_n = float(np.dot(nb_r[k + 1] - nb_r[k], fwd))
                         if abs(ds_s) > 1.0:
                             v_rend.append(ds_n / ds_s)
+                if not rlo_ok or len(rlo_mvw) != 9:
+                    continue
 
                 if n_after >= 4:
                     vr_row, lo_row = [], []
@@ -309,7 +316,10 @@ def analyze_spawn_shootback(max_files: int = 10, max_packets: int = 15000) -> di
         items = buckets[label]
         if not items:
             continue
-        orig_rlo = np.median([x["rlo_mvw"] for x in items], axis=0)
+        valid_rlo = [x["rlo_mvw"] for x in items if len(x["rlo_mvw"]) == 9]
+        if not valid_rlo:
+            continue
+        orig_rlo = np.median(valid_rlo, axis=0)
         valid_vr = [x["v_rend"] for x in items if len(x["v_rend"]) == 8]
         orig_vr = np.median(valid_vr, axis=0) if valid_vr else np.full(8, math.nan)
 

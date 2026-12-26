@@ -203,11 +203,12 @@ namespace Game.Engine.Core
 
                 float maxTurnRate;
                 float effectiveSpeed;
+                int fleetSize = Math.Max(1, Fleet?.Ships?.Count ?? 1);
+                float cruiseTurnRate = World.Hook.CalculateTurnRate(fleetSize);
 
                 if (isBoosting)
                 {
                     // 3-Phase Kinematic Boost Speed Profile
-                    int fleetSize = Math.Max(1, Fleet?.Ships?.Count ?? 1);
                     float scale = World.Hook.BaseThrustConverter * World.Hook.MaxMomentumCoefficient * (1f - (Fleet?.Burden ?? 0f));
                     float vPeak = (World.Hook.BoostPeakBase - World.Hook.BoostPeakSlope * MathF.Log(fleetSize)) * scale;
 
@@ -233,15 +234,16 @@ namespace Game.Engine.Core
                         // Phase 3: Linear Exhaust Deceleration smoothly back to baseCruiseSpeed (400 - 1000ms)
                         float decelProgress = (tBoost - 9f) / 15f;
                         effectiveSpeed = vSustain - (vSustain - baseCruiseSpeed) * decelProgress;
-                        maxTurnRate = World.Hook.BoostTurnRate + (World.Hook.TurnRate - World.Hook.BoostTurnRate) * decelProgress;
+                        maxTurnRate = World.Hook.BoostTurnRate + (cruiseTurnRate - World.Hook.BoostTurnRate) * decelProgress;
                     }
                 }
                 else
                 {
                     // Dynamic turn speed dip during regular cruising
                     float turnFraction = MathF.Abs(angleDiff) / MathF.PI;
-                    effectiveSpeed = baseCruiseSpeed * (1.0f - World.Hook.SpeedDip * turnFraction);
-                    maxTurnRate = World.Hook.TurnRate;
+                    float speedDip = float.IsFinite(World.Hook.SpeedDip) ? Math.Clamp(World.Hook.SpeedDip, 0f, 0.95f) : 0f;
+                    effectiveSpeed = baseCruiseSpeed * (1.0f - speedDip * turnFraction);
+                    maxTurnRate = cruiseTurnRate;
                 }
 
                 // Exponential EMA spawn ringdown matching original Cell.cpp (INTERP_TIME = 100 ms)

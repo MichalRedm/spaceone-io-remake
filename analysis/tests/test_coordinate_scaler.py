@@ -76,3 +76,13 @@ def test_mvw_and_orig_camera_zoom_constant_for_alive_player() -> None:
     assert scaler.remake_camera_zoom(10) == pytest.approx(1.0)
     assert scaler.to_mvw(1920.0, UnitSpace.ORIGINAL_PX, fleet_size=60) == pytest.approx(1000.0)
     assert scaler.to_mvw(1000.0, UnitSpace.REMAKE_UNITS, fleet_size=60) == pytest.approx(1000.0)
+
+
+def test_default_scaler_achieves_unity_viewport_velocity_ratio() -> None:
+    scaler = CoordinateScaler()
+    spatial_scale = scaler.orig_to_remake_spatial_scale(1)
+    vel_scale = scaler.orig_to_remake_velocity_scale()
+    bullet_scale = scaler.orig_to_remake_bullet_velocity_scale()
+    assert spatial_scale == pytest.approx(1000.0 / 1920.0, rel=1e-9)
+    assert vel_scale == pytest.approx(spatial_scale, rel=1e-4)
+    assert bullet_scale == pytest.approx(vel_scale, rel=1e-4)

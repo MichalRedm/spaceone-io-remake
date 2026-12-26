@@ -42,9 +42,9 @@ class CoordinateScaler:
     orig_ref_viewport_w: float = 1920.0
     remake_ref_viewport_w: float = 1000.0
     tick_ms: float = 40.0
-    base_thrust_converter: float = 0.0024
+    base_thrust_converter: float = 0.0020032
     max_momentum_coeff: float = 6.5
-    shot_thrust_converter: float = 0.00156
+    shot_thrust_converter: float = 0.0013021
     orig_zoom_fn: Callable[[int], float] = default_orig_camera_zoom
     remake_zoom_fn: Callable[[int], float] = lambda _n: 1.0
 
@@ -60,9 +60,9 @@ class CoordinateScaler:
             orig_ref_viewport_w=float(orig_ref_viewport_w),
             remake_ref_viewport_w=float(remake_ref_viewport_w),
             tick_ms=float(hook.get("StepTime", 40) or 40),
-            base_thrust_converter=float(hook.get("BaseThrustConverter", 0.0024)),
+            base_thrust_converter=float(hook.get("BaseThrustConverter", 0.0020032)),
             max_momentum_coeff=float(hook.get("MaxMomentumCoefficient", 6.5)),
-            shot_thrust_converter=float(hook.get("ShotThrustConverter", 0.00156)),
+            shot_thrust_converter=float(hook.get("ShotThrustConverter", 0.0013021)),
         )
 
     def orig_camera_zoom(self, fleet_size: int = 1) -> float:
@@ -92,7 +92,7 @@ class CoordinateScaler:
     def orig_to_remake_velocity_scale(self) -> float:
         """
         Multiplier converting original `px/tick` ship velocities into remake `units/tick`.
-        Equals `BaseThrustConverter * MaxMomentumCoefficient * StepTime` (0.624 at defaults).
+        Equals `BaseThrustConverter * MaxMomentumCoefficient * StepTime` (`0.520832` ≈ `1000/1920` at defaults).
         """
         return self.base_thrust_converter * self.max_momentum_coeff * self.tick_ms
 
@@ -135,7 +135,7 @@ class CoordinateScaler:
     ) -> float:
         """
         Converts ship velocity per tick using the authoritative `Hook` converter ratio
-        (`BaseThrustConverter * MaxMomentumCoefficient * StepTime`, 0.624 at defaults).
+        (`BaseThrustConverter * MaxMomentumCoefficient * StepTime`, `0.520832` ≈ `1000/1920` at defaults).
         Kept separate from viewport-normalized `convert_velocity_per_tick` to prevent silent
         spatial-vs-velocity scale mixing.
         """

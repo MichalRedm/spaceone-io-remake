@@ -137,12 +137,12 @@ namespace Game.Robots.Framework
             {
                 var hook = HookComputer?.Hook ?? Connection?.Hook;
                 int shipCount = Math.Max(1, SensorFleets.MyFleet?.Ships.Count ?? 1);
-                float thrustConverter = hook?.ShotThrustConverter ?? 0.00156f;
+                float thrustConverter = hook?.ShotThrustConverter ?? 0.0013021f;
                 float shotThrust = 20f;
                 if (hook?.ShotThrust != null && shipCount < hook.ShotThrust.Length)
                     shotThrust = hook.ShotThrust[shipCount];
                 else
-                    shotThrust = 41.00f * MathF.Pow(shipCount, -0.2633f);
+                    shotThrust = 49.12f * MathF.Pow(shipCount, -0.2633f);
 
                 return shotThrust * thrustConverter * 10f;
             }
