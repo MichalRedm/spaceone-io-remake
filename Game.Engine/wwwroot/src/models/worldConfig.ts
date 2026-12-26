@@ -34,16 +34,17 @@ export interface WorldHookConfig {
 /** Default world constants used before receiving custom server hook updates. */
 export const DEFAULT_HOOK_CONFIG: Readonly<WorldHookConfig> = {
   shotThrust: [
-    0, 41, 34.17, 30.71, 28.47, 26.85, 25.59, 24.58, 23.73, 23.01, 22.38, 21.82,
-    21.33, 20.88, 20.48, 20.11, 19.77, 19.46, 19.17, 18.9, 18.65, 18.41, 18.19,
-    17.97, 17.77, 17.58, 17.4, 17.23, 17.07, 16.91, 16.76, 16.62, 16.48, 16.35,
-    16.22, 16.1, 15.98, 15.86, 15.75, 15.64, 15.54, 15.44, 15.34, 15.25, 15.16,
-    15.07, 14.98, 14.89, 14.81, 14.73, 14.65, 14.58, 14.5, 14.43, 14.36, 14.29,
-    14.22, 14.16, 14.09, 14.03, 13.97, 13.91, 13.85, 13.79, 13.73, 13.68, 13.62,
-    13.57, 13.52, 13.46, 13.41, 13.36, 13.31, 13.27, 13.22, 13.17, 13.13, 13.08,
-    13.04, 12.99, 12.95, 12.91, 12.87, 12.83, 12.79, 12.75, 12.71, 12.67, 12.63,
-    12.59, 12.56, 12.52, 12.48, 12.45, 12.41, 12.38, 12.34, 12.21, 12.07, 12.03,
-    12,
+    0, 49.121, 40.934, 36.794, 34.114, 32.169, 30.663, 29.445, 28.429, 27.561,
+    26.808, 26.144, 25.552, 25.02, 24.538, 24.097, 23.691, 23.316, 22.968,
+    22.643, 22.34, 22.055, 21.788, 21.534, 21.294, 21.067, 20.851, 20.645,
+    20.449, 20.26, 20.081, 19.908, 19.743, 19.584, 19.43, 19.283, 19.14, 19.004,
+    18.871, 18.741, 18.618, 18.497, 18.381, 18.267, 18.157, 18.05, 17.946,
+    17.844, 17.746, 17.65, 17.556, 17.465, 17.377, 17.289, 17.204, 17.122,
+    17.041, 16.962, 16.884, 16.809, 16.735, 16.661, 16.591, 16.521, 16.453,
+    16.386, 16.32, 16.255, 16.193, 16.131, 16.07, 16.01, 15.951, 15.894, 15.836,
+    15.781, 15.726, 15.672, 15.619, 15.566, 15.515, 15.465, 15.414, 15.365,
+    15.317, 15.269, 15.223, 15.176, 15.13, 15.086, 15.042, 14.999, 14.955,
+    14.912, 14.87, 14.83, 14.789, 14.63, 14.457, 14.416, 14.377,
   ],
   bulletLifeTable: [
     0, 1560, 1760, 1840, 1960, 2040, 2160, 2160, 2240, 2280, 2240, 2320, 2400,
@@ -56,7 +57,7 @@ export const DEFAULT_HOOK_CONFIG: Readonly<WorldHookConfig> = {
     3280, 3320, 3320, 3320, 3320, 3320, 3320, 3320, 3360, 3360, 3360, 3360,
     3360, 3360, 3400, 3400,
   ],
-  shotThrustConverter: 0.0013,
+  shotThrustConverter: 0.0013021,
   spawnInvulnerabilityTime: 3000,
   invulnerabilityBlinkPeriod: 250,
   boostDuration: 1000,
@@ -191,8 +192,9 @@ export class WorldConfig {
   public static getShipCountFromSpeed(speed: number): number {
     const table = this.config.shotThrust;
     if (speed <= 0 || !table || table.length <= 1) return 1;
+    const n1Val = table[1] ?? 49.121;
     let bestIdx = 1;
-    let bestDiff = Math.abs(speed - (table[1] ?? 41.0));
+    let bestDiff = Math.abs(speed - n1Val);
     for (let i = 2; i < table.length; i++) {
       const val = table[i];
       if (val === undefined) continue;
@@ -202,9 +204,9 @@ export class WorldConfig {
         bestIdx = i;
       }
     }
-    const lastVal = table[table.length - 1] ?? 12.0;
+    const lastVal = table[table.length - 1] ?? 14.377;
     if (speed < lastVal) {
-      const estimatedN = Math.round(Math.pow(41.0 / speed, 3.7987));
+      const estimatedN = Math.round(Math.pow(n1Val / speed, 3.7987));
       return Math.max(table.length - 1, estimatedN);
     }
     return bestIdx;
