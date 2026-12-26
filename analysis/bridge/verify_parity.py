@@ -1,6 +1,6 @@
 """
 Golden-Trace Parity Gate comparing headless C# `Game.Engine --physics-sim` against Python
-`make_remake_mirror_simulator()` across 12 canonical multi-ship scenarios.
+`make_remake_mirror_simulator()` across 14 canonical multi-ship scenarios.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def _make_grid_ships(n: int, spacing: float, vx: float, vy: float, angle: float)
 
 
 def build_golden_scenarios(default_hook: dict[str, Any]) -> list[dict[str, Any]]:
-    """Constructs 12 deterministic parity scenarios exercising every major engine branch."""
+    """Constructs 14 deterministic parity scenarios exercising every major engine branch."""
     base_thrust = default_hook["BaseThrust"]
     btc = float(default_hook["BaseThrustConverter"])
     mmc = float(default_hook["MaxMomentumCoefficient"])
@@ -198,6 +198,46 @@ def build_golden_scenarios(default_hook: dict[str, Any]) -> list[dict[str, Any]]
             "InitialShips": _make_grid_ships(8, 16.0, v8, 0.0, 0.0),
             "Inputs": [{"Tick": t, "AimTargetX": 22.0, "AimTargetY": 8.0} for t in range(25)],
         },
+        {
+            "Name": "n8_close_cursor_aim_projection_split",
+            "HookOverrides": {
+                "AbandonNoiseVelocity": 0.0,
+                "AbandonNoiseRotation": 0.0,
+            },
+            "TotalTicks": 30,
+            "FleetAngle": 0.0,
+            "FleetTurnSign": 1.0,
+            "InitialShips": _make_grid_ships(8, 18.0, v8, 0.0, 0.0),
+            "Inputs": [
+                {"Tick": t, "AimTargetX": 8.0, "AimTargetY": 2.0, "Boost": (t == 4)}
+                for t in range(30)
+            ],
+        },
+        {
+            "Name": "n6_legacy_boost_and_euclidean_split_compat",
+            "HookOverrides": {
+                "BoostSplitUseAimProjection": False,
+                "BoostPeakExponent": 0.0,
+                "BoostPeakBase": 48.07,
+                "BoostPeakSlope": 5.99,
+                "BoostSustainRatio": 0.77,
+                "BoostDecelExponent": 1.0,
+                "BoostImmediateSurge": False,
+                "BoostTurnRate": 0.0497,
+                "BoostTurnRateMulti": 0.0,
+                "DragAbandoned": 0.98,
+                "AbandonNoiseVelocity": 0.0,
+                "AbandonNoiseRotation": 0.0,
+            },
+            "TotalTicks": 30,
+            "FleetAngle": 0.0,
+            "FleetTurnSign": 1.0,
+            "InitialShips": _make_grid_ships(6, 18.0, v6, 0.0, 0.0),
+            "Inputs": [
+                {"Tick": t, "AimTargetX": 10.0, "AimTargetY": 4.0, "Boost": (t == 4)}
+                for t in range(30)
+            ],
+        },
     ]
 
 
@@ -268,7 +308,7 @@ def run_golden_parity_suite(
     tolerance: float = 1e-3,
     bridge: CSharpPhysicsBridge | None = None,
 ) -> dict[str, Any]:
-    """Executes all 12 golden traces in both C# and Python and compares tick-by-tick state."""
+    """Executes all 14 golden traces in both C# and Python and compares tick-by-tick state."""
     runner = bridge or CSharpPhysicsBridge()
     default_hook = runner.dump_default_hook()
     scenarios = build_golden_scenarios(default_hook)

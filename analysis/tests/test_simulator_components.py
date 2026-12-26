@@ -432,3 +432,139 @@ def test_nonfinite_flock_velocity_coupling_and_spawn_mult_clamped_safely() -> No
     new_ship = max(nxt.ships, key=lambda s: s.ship_id)
     v_settled = 8.4 / bad_hook.step_time
     assert np.hypot(new_ship.vx, new_ship.vy) <= v_settled * 1.15
+
+
+def test_aim_projection_split_avoids_ring_cut_when_cursor_inside_fleet() -> None:
+    """With cursor inside fleet, Idea 2 abandons rearmost half-space while Idea 1 leaves an outer ring."""
+    from analysis.simulator.components import RemakeBoostSplit
+
+    def make_ring_state() -> FleetState:
+        coords = [
+            (-30.0, 0.0), (-20.0, 22.0), (-20.0, -22.0), (-5.0, 0.0),
+            (5.0, 12.0), (5.0, -12.0), (22.0, 25.0), (28.0, -24.0),
+        ]
+        return FleetState(
+            time_ms=2000,
+            fleet_angle=0.0,
+            fleet_turn_sign=1.0,
+            fleet_center_x=0.0,
+            fleet_center_y=0.0,
+            ships=[
+                ShipState(i + 1, x, y, x, y, 0.15, 0.0, 0.0, 0.0, def_time_ms=2000)
+                for i, (x, y) in enumerate(coords)
+            ],
+        )
+
+    ctrl = TickControl(aim_target_x=5.0, aim_target_y=0.0, boost=True)
+
+    # Idea 2: linear aim-projection half-space
+    st_proj = make_ring_state()
+    hook_proj = HookConfig(boost_split_use_aim_projection=True, abandon_noise_velocity=0.0, abandon_noise_rotation=0.0)
+    RemakeBoostSplit().handle_trigger(st_proj, ctrl, hook_proj)
+    assert len(st_proj.abandoned_ships) == 4
+    assert len(st_proj.ships) == 4
+    assert max(s.x for s in st_proj.abandoned_ships) < min(s.x for s in st_proj.ships)
+
+    # Idea 1: legacy Euclidean distance from cursor (abandons outer ring including frontmost ships)
+    st_euc = make_ring_state()
+    hook_euc = HookConfig(boost_split_use_aim_projection=False, abandon_noise_velocity=0.0, abandon_noise_rotation=0.0)
+    RemakeBoostSplit().handle_trigger(st_euc, ctrl, hook_euc)
+    assert len(st_euc.abandoned_ships) == 4
+    ab_ids_euc = {s.ship_id for s in st_euc.abandoned_ships}
+    assert 8 in ab_ids_euc and 4 not in ab_ids_euc  # frontmost corner (x=+28) wrongly abandoned, rear-center (x=-5) kept
+
+    # Odd N=5 -> floor(5/2)=2 abandoned, 3 kept
+    st_odd = make_ring_state()
+    st_odd.ships = st_odd.ships[:5]
+    RemakeBoostSplit().handle_trigger(st_odd, ctrl, hook_proj)
+    assert len(st_odd.abandoned_ships) == 2
+    assert len(st_odd.ships) == 3
+
+
+def test_boost_envelope_immediate_surge_sustain_and_cooldown() -> None:
+    hook = HookConfig(abandon_noise_velocity=0.0, abandon_noise_rotation=0.0)
+    sim = make_remake_mirror_simulator()
+    ctrl_cruise = TickControl(aim_target_x=400.0, aim_target_y=0.0, boost=False)
+    ctrl_boost = TickControl(aim_target_x=400.0, aim_target_y=0.0, boost=True)
+
+    scale = hook.base_thrust_converter * hook.max_momentum_coefficient
+    v_cr2 = hook.base_thrust[2] * scale
+    v_pk2 = hook.calculate_boost_peak(2) * scale
+    v_sus2 = hook.boost_sustain_ratio * v_pk2
+
+    st = FleetState(
+        time_ms=1000,
+        fleet_angle=0.0,
+        fleet_turn_sign=1.0,
+        ships=[
+            ShipState(i + 1, -10.0 * (i // 2), 25.0 * (i % 2) - 12.5, -10.0 * (i // 2), 25.0 * (i % 2) - 12.5, v_cr2, 0.0, 0.0, 0.0, def_time_ms=1000)
+            for i in range(4)
+        ],
+    )
+    # Trigger split 4 -> 2 (tick 0 of boost)
+    speeds = []
+    st = sim.step(st, ctrl_boost, hook)
+    assert len(st.ships) == 2
+    speeds.append(np.mean([np.hypot(s.vx, s.vy) for s in st.ships]))
+    for _ in range(24):
+        st = sim.step(st, ctrl_cruise, hook)
+        speeds.append(np.mean([np.hypot(s.vx, s.vy) for s in st.ships]))
+
+    # Immediate surge at k=0: 20% of (v_peak - v_cruise)
+    assert speeds[0] == pytest.approx(v_cr2 + 0.2 * (v_pk2 - v_cr2), rel=0.02)
+    # Peak at k=4
+    assert speeds[4] == pytest.approx(v_pk2, rel=0.02)
+    # Sustained burn plateau at k=5..9
+    assert speeds[7] == pytest.approx(v_sus2, rel=0.02)
+    # Return to cruise at k=24
+    assert speeds[24] == pytest.approx(v_cr2, rel=0.03)
+    # Boost turn rate scales with fleet size
+    assert hook.calculate_boost_turn_rate(1) == pytest.approx(0.040, abs=1e-6)
+    assert hook.calculate_boost_turn_rate(6) > hook.calculate_boost_turn_rate(2) > hook.calculate_boost_turn_rate(1)
+
+    # Cooldown: dt=25 ticks (1000 ms) is blocked; dt=26 ticks (1040 ms) succeeds
+    st_cd = sim.step(st, ctrl_boost, hook)
+    assert len(st_cd.ships) == 2  # blocked at dt=25 (time == boost_cooldown_time)
+    st_cd2 = sim.step(st_cd, ctrl_boost, hook)
+    assert len(st_cd2.ships) == 1  # allowed at dt=26 (time > boost_cooldown_time)
+
+
+def test_anisotropic_abandon_noise_and_deterministic_disable() -> None:
+    import random
+    from analysis.simulator.components import RemakeBoostSplit
+
+    ctrl = TickControl(aim_target_x=400.0, aim_target_y=0.0, boost=True)
+    # Disabled noise must add zero velocity delta
+    hook_off = HookConfig(abandon_noise_velocity=0.0, abandon_noise_rotation=0.0)
+    st_off = FleetState(
+        time_ms=2000,
+        ships=[ShipState(i + 1, float(i * 15), 0.0, float(i * 15), 0.0, 0.15, 0.0, def_time_ms=2000) for i in range(6)],
+    )
+    RemakeBoostSplit().handle_trigger(st_off, ctrl, hook_off)
+    assert all(s.vx == 0.15 and s.vy == 0.0 and s.angular_velocity == 0.0 for s in st_off.abandoned_ships)
+
+    # Enabled anisotropic noise produces longitudinal spread > 1.5x lateral spread matching original targets
+    rng = random.Random(12345)
+    splitter = RemakeBoostSplit(rng=rng)
+    hook_on = HookConfig(abandon_noise_velocity=0.033, abandon_noise_lateral_ratio=0.48, abandon_noise_rotation=0.0004)
+    v9 = hook_on.base_thrust[9] * hook_on.base_thrust_converter * hook_on.max_momentum_coefficient
+    vxs, vys, spds, angs = [], [], [], []
+    for _ in range(300):
+        st = FleetState(
+            time_ms=2000,
+            ships=[ShipState(i + 1, float(i * 15), 0.0, float(i * 15), 0.0, v9, 0.0, def_time_ms=2000) for i in range(10)],
+        )
+        splitter.handle_trigger(st, ctrl, hook_on)
+        for s in st.abandoned_ships:
+            vxs.append(s.vx)
+            vys.append(s.vy)
+            spds.append(np.hypot(s.vx, s.vy))
+            angs.append(np.degrees(np.arctan2(s.vy, s.vx)))
+
+    lon_std = float(np.std(vxs))
+    lat_std = float(np.std(vys))
+    cv = float(np.std(spds) / np.mean(spds))
+    hstd = float(np.std(angs))
+    assert lon_std > 1.5 * lat_std
+    assert 0.10 <= cv <= 0.20
+    assert 3.0 <= hstd <= 6.5

@@ -268,3 +268,79 @@ def test_regime_slicer_excludes_is_splitting_abandoned_cells() -> None:
     sl = by_r["multi_small_cruise"][0]
     assert sl.fleet_size == 3
     assert all(99 not in ids for ids in sl.cell_ids)
+
+
+def test_digital_twin_excludes_is_splitting_from_scorecard_and_spatial_scale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orig_active` and `viewport_spatial_scale_n0` must exclude `isSplitting=True` abandoned cells."""
+    import analysis.recorder_bridge.digital_twin as dt_mod
+
+    fake_frames = [
+        {
+            "elapsed_ms": 0,
+            "tick_index": 0,
+            "delta_ticks": 1,
+            "estimated_lag_ms": 0.0,
+            "zoh_repeat": False,
+            "is_dashing": False,
+            "bft": (0.0, 200.0),
+            "dbf": (1.0, 0.0),
+            "ships": [
+                {"id": 1, "x": 0.0, "y": -10.0, "velX": 12.0, "velY": 0.0, "isSplitting": False},
+                {"id": 2, "x": 0.0, "y": 10.0, "velX": 12.0, "velY": 0.0, "isSplitting": False},
+                {"id": 99, "x": -120.0, "y": 50.0, "velX": 4.0, "velY": 0.0, "isSplitting": True},
+            ],
+            "bcx": 0.0,
+            "bcy": 0.0,
+            "name": "SplitFilterTest",
+        },
+        {
+            "elapsed_ms": 40,
+            "tick_index": 1,
+            "delta_ticks": 1,
+            "estimated_lag_ms": 0.0,
+            "zoh_repeat": False,
+            "is_dashing": False,
+            "bft": (0.0, 200.0),
+            "dbf": (1.0, 0.0),
+            "ships": [
+                {"id": 1, "x": 12.0, "y": -10.0, "velX": 12.0, "velY": 0.0, "isSplitting": False},
+                {"id": 2, "x": 12.0, "y": 10.0, "velX": 12.0, "velY": 0.0, "isSplitting": False},
+                {"id": 99, "x": -116.0, "y": 50.0, "velX": 3.9, "velY": 0.0, "isSplitting": True},
+            ],
+            "bcx": 12.0,
+            "bcy": 0.0,
+            "name": "SplitFilterTest",
+        },
+    ]
+
+    captured_orig_counts: list[int] = []
+    captured_spatial_ns: list[int] = []
+    orig_eval = dt_mod.evaluate_scorecard_variable_n
+    orig_scale_fn = dt_mod.CoordinateScaler.orig_to_remake_spatial_scale
+
+    def spy_eval(*args, **kwargs):
+        orig_p = kwargs.get("orig_pos_frames", args[0] if args else [])
+        captured_orig_counts.extend(len(arr) for arr in orig_p)
+        return orig_eval(*args, **kwargs)
+
+    def spy_scale(self, n):
+        captured_spatial_ns.append(int(n))
+        return orig_scale_fn(self, n)
+
+    monkeypatch.setattr(dt_mod, "resolve_original_recording", lambda rid: tmp_path / "dummy")
+    monkeypatch.setattr(dt_mod, "_extract_my_fleet_window", lambda p, s, e: (fake_frames, {"recording_id": "dummy"}))
+    monkeypatch.setattr(dt_mod, "evaluate_scorecard_variable_n", spy_eval)
+    monkeypatch.setattr(dt_mod.CoordinateScaler, "orig_to_remake_spatial_scale", spy_scale)
+
+    twin_path = tmp_path / "split_filter.s1rec"
+    dt_mod.build_digital_twin_s1rec(
+        recording_id="dummy",
+        start_sec=0.0,
+        end_sec=0.1,
+        out_s1rec=twin_path,
+        engine="python",
+    )
+    assert captured_orig_counts == [2, 2]
+    assert captured_spatial_ns == [2]
