@@ -32,29 +32,32 @@ namespace Game.API.Common.Models
                     ShipSpawnSettledPushScale = 0.0f,
                     ShipSpawnForwardLead = 1.70f,
 
-                    // source: https://cdn.discordapp.com/attachments/357878752446906378/357892120427626498/uptodate_-_Sheet1.pdf
+                    // Empirical unbiased |dx|/5 cruise fit across 17 archived Spaceone.io recordings:
+                    // N=1..3 empirical medians; N=4..100 shifted power law V(N) = 19.2263 * (N + 1.70)^(-0.2653)
                     BaseThrust = new[] {
                         0.000f, // 0 size
-                        13.600f, 11.799f, 10.857f, 10.236f, 9.778f, 9.419f, 9.126f, 8.880f, 8.668f, 8.483f, // 1 - 10 size
-                        8.319f, 8.172f, 8.038f, 7.917f, 7.806f, 7.704f, 7.608f, 7.520f, 7.437f, 7.359f, // 11 - 20 size
-                        7.285f, 7.217f, 7.151f, 7.089f, 7.030f, 6.974f, 6.920f, 6.869f, 6.819f, 6.772f, // 21 - 30 size
-                        6.727f, 6.683f, 6.641f, 6.601f, 6.562f, 6.524f, 6.487f, 6.452f, 6.418f, 6.384f, // 31 - 40 size
-                        6.352f, 6.321f, 6.290f, 6.261f, 6.232f, 6.204f, 6.177f, 6.150f, 6.124f, 6.099f, // 41 - 50 size
-                        6.074f, 6.050f, 6.026f, 6.003f, 5.981f, 5.959f, 5.937f, 5.916f, 5.895f, 5.875f, // 51 - 60 size
-                        5.855f, 5.836f, 5.817f, 5.798f, 5.780f, 5.761f, 5.744f, 5.726f, 5.709f, 5.692f, // 61 - 70 size
-                        5.676f, 5.660f, 5.644f, 5.628f, 5.612f, 5.597f, 5.582f, 5.567f, 5.553f, 5.539f, // 71 - 80 size
-                        5.525f, 5.511f, 5.497f, 5.484f, 5.470f, 5.457f, 5.444f, 5.432f, 5.419f, 5.407f, // 81 - 90 size
-                        5.394f, 5.382f, 5.370f, 5.359f, 5.347f, 5.335f, 5.324f, 5.312f, 5.300f, 5.289f // 91 - 100 size
+                        14.430f, 14.190f, 13.000f, 12.116f, 11.607f, 11.187f, 10.830f, 10.522f, 10.252f, 10.012f, // 1 - 10 size
+                        9.796f, 9.601f, 9.423f, 9.260f, 9.110f, 8.970f, 8.840f, 8.719f, 8.605f, 8.498f, // 11 - 20 size
+                        8.397f, 8.302f, 8.211f, 8.125f, 8.043f, 7.965f, 7.891f, 7.819f, 7.751f, 7.685f, // 21 - 30 size
+                        7.622f, 7.562f, 7.503f, 7.447f, 7.392f, 7.340f, 7.289f, 7.240f, 7.192f, 7.146f, // 31 - 40 size
+                        7.101f, 7.058f, 7.016f, 6.975f, 6.935f, 6.896f, 6.858f, 6.821f, 6.785f, 6.750f, // 41 - 50 size
+                        6.716f, 6.682f, 6.650f, 6.618f, 6.587f, 6.556f, 6.526f, 6.497f, 6.469f, 6.441f, // 51 - 60 size
+                        6.413f, 6.386f, 6.360f, 6.334f, 6.309f, 6.284f, 6.260f, 6.236f, 6.212f, 6.189f, // 61 - 70 size
+                        6.166f, 6.144f, 6.122f, 6.101f, 6.079f, 6.059f, 6.038f, 6.018f, 5.998f, 5.978f, // 71 - 80 size
+                        5.959f, 5.940f, 5.921f, 5.903f, 5.885f, 5.867f, 5.849f, 5.832f, 5.815f, 5.798f, // 81 - 90 size
+                        5.781f, 5.765f, 5.749f, 5.733f, 5.717f, 5.701f, 5.686f, 5.671f, 5.656f, 5.641f // 91 - 100 size
                     },
-                    BaseThrustConverter = 0.0024f,
+                    BaseThrustConverter = 0.0020032f,
                     MaxMomentumCoefficient = 6.5f,
 
                     KinematicMovement = true,
-                    TurnRate = 0.1393f,
-                    SpeedDip = 0.4036f,
+                    TurnRate = 0.150f,
+                    TurnRateMulti = 0.315f,
+                    TurnRateRampHalfN = 1.5f,
+                    SpeedDip = 0.300f,
                     BoostTurnRate = 0.0497f,
-                    BoostPeakBase = 40.12f,
-                    BoostPeakSlope = 5.00f,
+                    BoostPeakBase = 48.07f,
+                    BoostPeakSlope = 5.99f,
 
                     DragAbandoned = 0.98f,
 
@@ -76,21 +79,21 @@ namespace Game.API.Common.Models
                     ShotCooldownTimeBotM = 22,
                     ShotCooldownTimeBotB = 1100,
 
-                    // source: https://cdn.discordapp.com/attachments/357878752446906378/357892120427626498/uptodate_-_Sheet1.pdf
+                    // Rescaled by 0.00156 / 0.0013021 (1.198065x) to preserve Remake-unit bullet speed under unity viewport converters.
                     ShotThrust = new[] {
                         0.000f, // 0 size
-                        41.000f, 34.167f, 30.711f, 28.474f, 26.851f, 25.594f, 24.577f, 23.729f, 23.005f, 22.376f, // 1 - 10 size
-                        21.822f, 21.328f, 20.884f, 20.481f, 20.113f, 19.774f, 19.461f, 19.171f, 18.900f, 18.647f, // 11 - 20 size
-                        18.409f, 18.186f, 17.974f, 17.774f, 17.584f, 17.404f, 17.232f, 17.068f, 16.911f, 16.761f, // 21 - 30 size
-                        16.617f, 16.479f, 16.346f, 16.218f, 16.095f, 15.976f, 15.862f, 15.751f, 15.643f, 15.540f, // 31 - 40 size
-                        15.439f, 15.342f, 15.247f, 15.155f, 15.066f, 14.979f, 14.894f, 14.812f, 14.732f, 14.654f, // 41 - 50 size
-                        14.578f, 14.504f, 14.431f, 14.360f, 14.291f, 14.224f, 14.158f, 14.093f, 14.030f, 13.968f, // 51 - 60 size
-                        13.907f, 13.848f, 13.790f, 13.733f, 13.677f, 13.622f, 13.568f, 13.516f, 13.464f, 13.413f, // 61 - 70 size
-                        13.363f, 13.314f, 13.266f, 13.218f, 13.172f, 13.126f, 13.081f, 13.037f, 12.993f, 12.950f, // 71 - 80 size
-                        12.908f, 12.866f, 12.825f, 12.785f, 12.745f, 12.706f, 12.667f, 12.629f, 12.592f, 12.555f, // 81 - 90 size
-                        12.519f, 12.483f, 12.447f, 12.412f, 12.378f, 12.344f, 12.211f, 12.067f, 12.033f, 12.000f // 91 - 100 size
+                        49.121f, 40.934f, 36.794f, 34.114f, 32.169f, 30.663f, 29.445f, 28.429f, 27.561f, 26.808f, // 1 - 10 size
+                        26.144f, 25.552f, 25.020f, 24.538f, 24.097f, 23.691f, 23.316f, 22.968f, 22.643f, 22.340f, // 11 - 20 size
+                        22.055f, 21.788f, 21.534f, 21.294f, 21.067f, 20.851f, 20.645f, 20.449f, 20.260f, 20.081f, // 21 - 30 size
+                        19.908f, 19.743f, 19.584f, 19.430f, 19.283f, 19.140f, 19.004f, 18.871f, 18.741f, 18.618f, // 31 - 40 size
+                        18.497f, 18.381f, 18.267f, 18.157f, 18.050f, 17.946f, 17.844f, 17.746f, 17.650f, 17.556f, // 41 - 50 size
+                        17.465f, 17.377f, 17.289f, 17.204f, 17.122f, 17.041f, 16.962f, 16.884f, 16.809f, 16.735f, // 51 - 60 size
+                        16.661f, 16.591f, 16.521f, 16.453f, 16.386f, 16.320f, 16.255f, 16.193f, 16.131f, 16.070f, // 61 - 70 size
+                        16.010f, 15.951f, 15.894f, 15.836f, 15.781f, 15.726f, 15.672f, 15.619f, 15.566f, 15.515f, // 71 - 80 size
+                        15.465f, 15.414f, 15.365f, 15.317f, 15.269f, 15.223f, 15.176f, 15.130f, 15.086f, 15.042f, // 81 - 90 size
+                        14.999f, 14.955f, 14.912f, 14.870f, 14.830f, 14.789f, 14.630f, 14.457f, 14.416f, 14.377f // 91 - 100 size
                     },
-                    ShotThrustConverter = 0.00156f,
+                    ShotThrustConverter = 0.0013021f,
 
                     HealthHitCost = 100,
                     HealthRegenerationPerFrame = 0.0f,
@@ -232,11 +235,13 @@ namespace Game.API.Common.Models
         public float DragAbandoned { get; set; }
 
         public bool KinematicMovement { get; set; } = true;
-        public float TurnRate { get; set; } = 0.1393f;
-        public float SpeedDip { get; set; } = 0.4036f;
+        public float TurnRate { get; set; } = 0.150f;
+        public float TurnRateMulti { get; set; } = 0.315f;
+        public float TurnRateRampHalfN { get; set; } = 1.5f;
+        public float SpeedDip { get; set; } = 0.300f;
         public float BoostTurnRate { get; set; } = 0.0497f;
-        public float BoostPeakBase { get; set; } = 40.12f;
-        public float BoostPeakSlope { get; set; } = 5.00f;
+        public float BoostPeakBase { get; set; } = 48.07f;
+        public float BoostPeakSlope { get; set; } = 5.99f;
 
 
         public int BoomLife { get; set; }
@@ -378,6 +383,18 @@ namespace Game.API.Common.Models
         {
             int n = System.Math.Max(1, shipCount);
             return (13 + n - (n + 4) / 10) * (StepTime > 0 ? StepTime : 40);
+        }
+
+        public float CalculateTurnRate(int shipCount)
+        {
+            float baseRate = float.IsFinite(TurnRate) ? TurnRate : 0.150f;
+            if (shipCount <= 1 || !float.IsFinite(TurnRateMulti) || TurnRateMulti <= 0f)
+                return baseRate;
+            float halfN = float.IsFinite(TurnRateRampHalfN) && TurnRateRampHalfN > 0f ? TurnRateRampHalfN : 0f;
+            if (halfN <= 0f)
+                return TurnRateMulti;
+            float excess = shipCount - 1;
+            return baseRate + (TurnRateMulti - baseRate) * (excess / (excess + halfN));
         }
 
         public Hook Clone()

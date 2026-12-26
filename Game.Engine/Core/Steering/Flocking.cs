@@ -46,7 +46,9 @@ namespace Game.Engine.Core.Steering
             float compactionRadius = hook.FlockCursorCompactionRadius;
             float compactionRadiusSq = compactionRadius * compactionRadius;
             float cursorPull = hook.FlockCursorPullStrength;
-            float velocityCoupling = Math.Clamp(hook.FlockVelocityCoupling, 0f, 1f);
+            float velocityCoupling = float.IsFinite(hook.FlockVelocityCoupling)
+                ? Math.Clamp(hook.FlockVelocityCoupling, 0f, 1f)
+                : 0f;
             float stepTimeMs = hook.StepTime > 0 ? hook.StepTime : 40f;
 
             float momSq = fleet.FleetMomentum.LengthSquared();
