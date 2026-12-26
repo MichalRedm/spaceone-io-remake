@@ -19,7 +19,7 @@
 - **Layered Evaluation Scorecard**:
   - Replace index-paired Euclidean position RMSE and autocorrelated AIC/BIC with `analysis/metrics/scorecard.py`: whitened 1-step velocity innovation AIC/BIC, multi-horizon centroid rollouts, permutation-invariant Wasserstein-1 on RDF/NN/aspect ratio, speed CV, heading std dev, angular chatter rate, turn phase lag, 60 FPS rendered `mVW` RMSE, and spawn shootback curve error.
 - **Automated C# ↔ Python Parity Gate**:
-  - Any modification mirroring live `Game.Engine` physics inside `analysis/simulator/` must pass `uv run --project analysis pytest analysis/tests/test_csharp_parity.py` (`< 1e-3` remake units across all 6 golden traces).
+  - Any modification mirroring live `Game.Engine` physics inside `analysis/simulator/` must pass `uv run --project analysis pytest analysis/tests/test_csharp_parity.py` (`< 1e-3` remake units across all 10 golden traces).
 - **Reproducibility**: Run the `analysis/` suite inside its isolated `uv` environment (`uv run --project analysis ...`). Keep `analysis/verify_codebase_map.py` zero-dependency (stdlib only).
 
 ## 2. Declarative Code Standards (Golden Patterns)

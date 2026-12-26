@@ -76,7 +76,7 @@ Kinematic calculations and spatial offsets for multi-ship formations.
 
 | File Path | Key Classes / Enums | Responsibilities & Invariants |
 | :--- | :--- | :--- |
-| `Game.API.Common/Models/Hook.cs` | `Hook` | **The central server configuration and physics tuning hub**. Holds `BaseThrust`, `Drag`, `BulletLifeTable`, `StepTime`, `ShotCooldownTimeM/B`, `TurnRate`, `SpeedDip`, `WorldSize`, and game mode switches. |
+| `Game.API.Common/Models/Hook.cs` | `Hook` | **The central server configuration and physics tuning hub**. Holds `BaseThrust`, `ShotThrust`, `BaseThrustConverter`, `ShotThrustConverter`, `BulletLifeTable`, `StepTime`, `CalculateShotCooldown`, `CalculateTurnRate`, `TurnRate`/`TurnRateMulti`/`TurnRateRampHalfN`, `SpeedDip`, `WorldSize`, and game mode switches. |
 | `Game.API.Common/Models/Sprites.cs` | `Sprites` (enum) | Enumeration of all server/client sprite IDs (`ship_cyan`, `bullet_cyan`, `boom`, `seeker_pickup`, etc.). |
 | `Game.API.Common/Models/Leaderboard.cs` | `Leaderboard`, `Entry` | Leaderboard data contracts and score serializations. |
 | `Game.API.Common/Models/BroadcastEvent.cs` | `BroadcastEvent` | Events broadcast to clients (kills, captures, announcements). |
@@ -188,14 +188,14 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 | `analysis/simulator/components.py` | Swappable `Steering`, `Propulsion`, `BoostSplit`, `Flocking` (`RemakePositionPBD`, `VelocityCoupledXPBD`, `ContinuousSpringDamper`), and `Lifecycle` components. |
 | `analysis/simulator/engine.py` | `FleetSimulator` mirroring exact `World.StepAt` lifecycle order (including 1-tick boost activation quirk). |
 | `analysis/bridge/csharp_runner.py` | Subprocess bridge executing `Game.Engine --dump-default-hook` & `--physics-sim`. |
-| `analysis/bridge/verify_parity.py` | 9-scenario Golden-Trace Parity Gate verifying C# $\leftrightarrow$ Python `< 1e-3` units. |
+| `analysis/bridge/verify_parity.py` | 10-scenario Golden-Trace Parity Gate verifying C# $\leftrightarrow$ Python `< 1e-3` units. |
 | `analysis/metrics/scorecard.py` | Layered scorecard: 1-step innovation AIC/BIC, rollout horizons, Wasserstein RDF/NN/aspect, speed CV, heading std, chatter rate, phase lag, 60 FPS rendered mVW RMSE, and spawn shootback curve error. |
 | `analysis/identification/force_maps.py` | Katz/Lukeman 2D moving-frame anisotropic pairwise force maps. |
 | `analysis/identification/wsindy_flocking.py` | Weak-form sparse regression (`WSINDy` / `STRidge`) for interacting particle flocking laws. |
 | `analysis/identification/optimizer.py` | Two-stage teacher-forced + rollout parameter optimizer. |
 | `analysis/recorder_bridge/digital_twin.py` | Golden clip miner, OOB-safe Digital Twin `.s1rec` builder (C# or Python), and `ffmpeg` side-by-side / 50%-alpha overlay MP4 comparator. |
 | `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds, shot cooldowns, abandoned lifetimes, and danger zone decay. |
-| `analysis/experiments/02_movement_models/` | Trajectory tracking (`compare_trajectories.py`, true `dbf` inputs) and model zoo tuner (`model_tuner.py`, default `dbf` inputs & innovation AIC/BIC). |
+| `analysis/experiments/02_movement_models/` | Trajectory tracking (`compare_trajectories.py`, true `dbf` inputs), model zoo tuner (`model_tuner.py`, default `dbf` inputs & innovation AIC/BIC), and `run_movement_benchmark.py` (unbiased `\|dx\|/5` cruise & held-out turning H15 vs. pre-PR-5 legacy). |
 | `analysis/experiments/03_flocking_physics/run_flocking_dissection.py` | Semi-implicit Euler residual test, force maps, and WSINDy dissection runner. |
 | `analysis/experiments/03_flocking_physics/run_flocking_benchmark.py` | Layered scorecard comparison of `RemakeVelocityCoupled (live)`, `LegacyPositionPBD (coupling=0)`, and `ContinuousSpringDamper`. |
 | `analysis/experiments/03_flocking_physics/run_spawn_shootback_analysis.py` | Original `Cell.cpp` 60 FPS rendered newborn curves (`mVW`) and raw wire curves vs. live and pre-PR-4 C# `Game.Engine`. |

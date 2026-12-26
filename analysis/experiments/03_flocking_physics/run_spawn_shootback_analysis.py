@@ -247,7 +247,10 @@ def analyze_spawn_shootback(max_files: int = 10, max_packets: int = 15000) -> di
                     f = frames[i + k]
                     si = [f["cell_ids"].index(c) for c in common]
                     sv = np.mean([f["velocities"][x] for x in si], axis=0)
-                    fwd = sv / np.linalg.norm(sv)
+                    sv_norm = float(np.linalg.norm(sv))
+                    if sv_norm < 1e-9:
+                        continue
+                    fwd = sv / sv_norm
                     rlo_mvw.append(scaler.to_mvw(float(np.dot(nb_r[k] - s_rmean[k], fwd)), UnitSpace.ORIGINAL_PX))
                     if k < 8:
                         ds_s = float(np.dot(s_rmean[k + 1] - s_rmean[k], fwd))
