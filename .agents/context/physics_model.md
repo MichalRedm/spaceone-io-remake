@@ -20,20 +20,24 @@ Entity movement is governed by **bounded angular turn-rate kinematics with cruis
    \omega_{\text{base}}, & N \le 1 \text{ or } \omega_{\text{multi}} \le 0 \\
    \omega_{\text{base}} + (\omega_{\text{multi}} - \omega_{\text{base}}) \cdot \frac{N - 1}{(N - 1) + N_{1/2}}, & N > 1
    \end{cases}$$
-   with `TurnRate` ($\omega_{\text{base}} = 0.150\text{ rad/tick}$), `TurnRateMulti` ($\omega_{\text{multi}} = 0.315\text{ rad/tick}$), and `TurnRateRampHalfN` ($N_{1/2} = 1.5$), giving $N=1: 0.150$, $N=2: 0.216$, $N=6: 0.277$, $N=20: 0.303\text{ rad/tick}$. During boost, $\omega_{\max, \text{boost}} = 0.0497\text{ rad/tick}$ ($\approx 2.85^\circ\text{/tick} = 71.2^\circ\text{/s}$), linearly interpolating back to $\omega_{\max}(N)$ in Phase 3.
+   with `TurnRate` ($\omega_{\text{base}} = 0.150\text{ rad/tick}$), `TurnRateMulti` ($\omega_{\text{multi}} = 0.315\text{ rad/tick}$), and `TurnRateRampHalfN` ($N_{1/2} = 1.5$), giving $N=1: 0.150$, $N=2: 0.216$, $N=6: 0.277$, $N=20: 0.303\text{ rad/tick}$. During boost, `Hook.CalculateBoostTurnRate(N)` ramps smoothly from `BoostTurnRate` ($0.040\text{ rad/tick}$ at $N=1$) toward `BoostTurnRateMulti` ($0.084\text{ rad/tick}$) with half-point `TurnRateRampHalfN` ($1.5$), linearly interpolating back to $\omega_{\max}(N)$ in Phase 3.
 
 3. **Cruise Speed & Dynamic Speed Attenuation**:
    $$s_{t+1} = V_{\text{cruise}}(N) \cdot \left(1.0 - c_{\text{dip}} \cdot \frac{|\Delta\theta_t|}{\pi}\right)$$
    where $c_{\text{dip}} = 0.300$ (`Hook.SpeedDip`, finite-clamped to $[0, 0.95]$; max $30.0\%$ speed dip on complete $180^\circ$ U-turn).
 
-4. **3-Phase Kinematic Boost Envelope ($T_{\text{boost}} = 25\text{ ticks} = 1000\text{ ms}$)**:
-   $$V_{\text{peak}}(N) = \left(48.07 - 5.99 \cdot \ln(N)\right) \cdot \text{BaseThrustConverter} \cdot \text{MaxMomentumCoefficient} \cdot (1 - \text{Burden})$$
-   *(Rescaled by $0.0024 / 0.0020032 = 1.19808\times$ in PR 5 to keep Remake-unit boost speeds invariant under unity viewport converters until the dedicated boost PR.)*
-   $$s(t, N) = \begin{cases}
-   V_{\text{cruise}}(N) + \left(V_{\text{peak}}(N) - V_{\text{cruise}}(N)\right) \cdot \left(\frac{t}{4}\right), & 0 \le t \le 4 \quad (0 - 160\text{ ms, Surge Ramp}) \\
-   0.77 \cdot V_{\text{peak}}(N), & 5 \le t \le 9 \quad (200 - 360\text{ ms, Sustained Burn}) \\
-   0.77 \cdot V_{\text{peak}}(N) - \left(0.77 \cdot V_{\text{peak}}(N) - V_{\text{cruise}}(N)\right) \cdot \left(\frac{t - 9}{15}\right), & 10 \le t \le 24 \quad (400 - 1000\text{ ms, Deceleration})
+4. **3-Phase Kinematic Boost Envelope ($T_{\text{boost}} = 25\text{ ticks} = 1000\text{ ms}$, PR 7)**:
+   $$V_{\text{peak}}(N_{\text{post}}) = 56.50 \cdot N_{\text{post}}^{-0.195} \cdot \text{BaseThrustConverter} \cdot \text{MaxMomentumCoefficient} \cdot (1 - \text{Burden})$$
+   *(Power-law peak via `Hook.CalculateBoostPeak`, legacy log fallback when `BoostPeakExponent <= 0`.)*
+   $$s(t, N_{\text{post}}) = \begin{cases}
+   V_{\text{cruise}}(N) + \left(V_{\text{peak}} - V_{\text{cruise}}(N)\right) \cdot \left(\frac{t + 1}{5}\right), & 0 \le t \le 4 \quad (0 - 160\text{ ms, Immediate Surge Ramp}) \\
+   0.735 \cdot V_{\text{peak}}, & 5 \le t \le 9 \quad (200 - 360\text{ ms, Sustained Burn}) \\
+   V_{\text{cruise}}(N) + \left(0.735 \cdot V_{\text{peak}} - V_{\text{cruise}}(N)\right) \cdot \left(1 - \frac{t - 9}{15}\right)^{1.35}, & 10 \le t \le 24 \quad (400 - 1000\text{ ms, Convex Deceleration})
    \end{cases}$$
+   - **Immediate click-tick surge**: `BoostImmediateSurge = true` matches original `Cell.cpp:9` (`ACCELERATION_END = MAX_DASH_TICKS / 5 = 5`) so `k = 0` already surges `+20%` of `(V_peak - V_cruise)`.
+   - **Fleet-size boost turn rate**: `Hook.CalculateBoostTurnRate(N)` ramps smoothly from `BoostTurnRate = 0.040f` (`N=1`) toward `BoostTurnRateMulti = 0.084f` using `TurnRateRampHalfN = 1.5f`, linearly interpolating back to `CalculateTurnRate(N)` across Phase 3.
+   - **Linear aim-projection split rule (`BoostSplitUseAimProjection = true`)**: Abandons the rearmost `floor(N/2)` ships ordered ascending by `dot(pos_i - splitCenter, aimDir)` (equivalent to cursor at infinite distance along the aim ray), preventing artificial ring-cuts when the cursor is inside the fleet.
+   - **Boost cooldown floor**: `BoostCooldownTimeM = 0.0f`, `BoostCooldownTimeB = 1000.0f` yields an exact `26-tick = 1040 ms` floor under strict `World.Time > BoostCooldownTime` (matching 85 observed chain-boosts at `dt = 26`, 0 at `dt <= 25`).
 
    - **Client Visual Synchronization (`renderedObject.ts`, `ship.ts`, `emitters.json`)**:
      - *Phase 1 ($0 - 160\text{ ms}$)*: Particle sprite (`particle_ship_*`) displayed at full alpha ($1.0$), dash trail suppressed ($\alpha = 0.0$), bullet emitter idle.
@@ -69,19 +73,19 @@ Extracted from over **3.8M ship frames**, **413k food orbs**, and **112k laser s
 | **20** | $8.53$ | $213.3$ | $325.0$ | $8.498$ |
 
 ### Projectile Velocity, Lifespan & Cooldown
-- **Empirical Velocity Scaling**: Bullets follow a power-law relationship $V_{\text{bullet}}(N) = 49.12 \cdot N^{-0.2633}$ (rescaled from legacy $41.00$ by $0.00156 / 0.0013021 = 1.198065\times$ to preserve Remake-unit bullet speeds under unity viewport converters until the boost/split PR).
+- **Empirical Velocity Scaling**: Bullets follow a power-law relationship $V_{\text{bullet}}(N) = 49.12 \cdot N^{-0.2633}$ (rescaled from legacy $41.00$ by $0.00156 / 0.0013021 = 1.198065\times$ to preserve Remake-unit bullet speeds under unity viewport converters; bullet speed retuning remains an optional follow-up).
 - **Speed Ratio Model**: $R(N) = \frac{V_{\text{bullet}}(N)}{V_{\text{ship}}(N)} \approx 2.3\times - 3.0\times$ across fleet sizes.
 - **Unity Viewport Scale Factor Invariant (PR 5)**: `Hook.BaseThrustConverter = 0.0020032f` and `Hook.ShotThrustConverter = 0.0013021f` guarantee $\text{ShotThrustConverter} \times 10 \approx \text{BaseThrustConverter} \times 6.5 = 0.013021$ and $\text{BaseThrustConverter} \times 6.5 \times 40 = 0.520832 \approx 1000 / 1920$ (converter-to-viewport ratio `0.999997`).
 - **Lifespan**: Empirical sublinear table `Hook.BulletLifeTable[N]` ($N=1: 1560\text{ ms}, N=3: 1840\text{ ms}, N=10: 2240\text{ ms}, N=20: 2640\text{ ms}, N=45: 3040\text{ ms}$), with linear regression fallback $\tau_{\text{life}} = \text{BulletLifeB} + \text{BulletLifeM} \cdot N = 1985\text{ ms} + 25\text{ ms} \cdot N$.
 - **Cooldown**: Exact empirical discrete closed-form formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor \text{ ticks}$ ($\tau_{\text{cooldown}} = K(N) \cdot 40\text{ ms}$), verified across 4,467 cooldown cycles and 36,389 step frames (100.00% exact match). ($N=1: 560\text{ ms}, N=3: 640\text{ ms}, N=5,6: 720\text{ ms}, N=10: 880\text{ ms}, N=20: 1240\text{ ms}, N=50: 2320\text{ ms}$).
 
-### Abandoned Ships & Fleet Splitting (`Hook.AbandonedShipLifespan`, `Hook.DragAbandoned`, `Hook.AbandonNoiseVelocity`, `Hook.AbandonNoiseRotation`)
-- **Empirical Invariant**: Extracted across 3,147 split ship trajectories (`analysis/datasets/abandoned_ship_experiment_results.json`).
-- **Persistence Model**: When a fleet dashes/splits (opcode `0x19`), abandoned ships (`isSplitting`, flag 8) lose active engine thrust and drift with linear and angular damping (`DragAbandoned = 0.98`).
+### Abandoned Ships & Fleet Splitting (`Hook.AbandonedShipLifespan`, `Hook.DragAbandoned`, `Hook.AbandonNoiseVelocity`, `Hook.AbandonNoiseLateralRatio`, `Hook.AbandonNoiseRotation`)
+- **Empirical Invariant**: Extracted across 3,147 split ship trajectories (`analysis/datasets/abandoned_ship_experiment_results.json`) and 1,587 clean splits / 4,421 8-tick drag tracks (`run_boost_split_benchmark.py`).
+- **Persistence Model**: When a fleet dashes/splits (opcode `0x19`), abandoned ships (`isSplitting`, flag 8) lose active engine thrust and drift with linear and angular damping (`DragAbandoned = 0.975f`).
 - **Deceleration Dynamics**:
-  - In the original game, abandoned ships experience no immediate momentum drop (instantaneous speed ratio = 1.0000 across 5,923 events). Continuous deceleration is governed solely by `DragAbandoned = 0.98f` (empirical decay rate per tick: median 0.9829).
-- **Noise & Dispersion**:
-  - `Hook.AbandonNoiseVelocity = 0.030f`: Recreates the ~15% internal flock velocity dispersion observed in active original fleets ($\mu = 1.801$ on cruise speed ~11.5, angle std dev $11.7^\circ$), causing abandoned ships to naturally fan out as they coast.
+  - In the original game, abandoned ships experience no immediate momentum drop (instantaneous speed ratio = 1.0000 across 5,923 events). Continuous deceleration is governed solely by `DragAbandoned = 0.975f` (unbiased 8-tick empirical decay median: `0.9753` across `4,421` tracks).
+- **Noise & Dispersion (PR 7 Anisotropic Calibration)**:
+  - `Hook.AbandonNoiseVelocity = 0.033f` with `Hook.AbandonNoiseLateralRatio = 0.48f`: Applies uniform ship-velocity-aligned longitudinal + lateral dispersion (`dLon` in `[-A, +A]`, `dLat` in `[-r*A, +r*A]`) reproducing the longitudinal-dominated spread and natural `N`-scaling of original Spaceone.io (`lon_std > lat_std`, `CV_4t` rising with `N`). Setting `AbandonNoiseVelocity <= 0` disables noise cleanly for deterministic parity testing.
   - `Hook.AbandonNoiseRotation = 0.0004f`: Applies bimodal angular spin ($0.25 R + 0.75 R \cdot U(0,1)$ with random sign $\pm 1$) matching original WASM client bounds ($0.06 - 0.24\text{ rad/s}$), which decays to 0 alongside linear momentum under `DragAbandoned`.
 - **Expiration Dynamics**:
   - Abandoned ships do **not** automatically expire after a fixed timeout in the original game; undisturbed instances survived continuously for $67+\text{ s}$ and several minutes as long as the owner was alive.
@@ -119,9 +123,7 @@ Future physics tuning will follow a modular, isolated sequence:
    - Isolate single-ship ($N=1$) turn and straight trajectories from playback data.
    - Benchmark discrete drag vs. kinematic heading velocity models to determine the true underlying motion equation before tuning multi-ship parameters.
 3. **Phase 3: Fleet Swarm & Formation Dynamics (Calibrated & Open Research)**:
-   - **Model**: Kinematic Target Ray Convergence + Pairwise Solid-Disc Position-Based Dynamics (PBD) Relaxation + Localized Compaction.
-   - **Solid Diameter ($D_{\text{solid}}$)**: [DONE] $25.0\text{ px}$ ($r \approx 12.5\text{ px}$, matching the core ship sprite bounds), verified across 80k+ multi-ship frames (`analysis/datasets/flocking_experiment_results.json`).
-   - **Push Stiffness ($\alpha_{\text{push}}$)**: $0.60$ with $2$ relaxation iterations per tick.
+   - **Model**: Momentum-conserving continuous spring-dashpot-alignment-cohesion swarm solver (`Flocking.RelaxationContinuous`, PR 6) with legacy PBD fallback (`RelaxationLegacyPBD`).
    - **Momentum-Conserving Continuous Swarm Solver (`Hook.cs`, `Flocking.cs`, `Ship.cs`, `Fleet.cs`) — PR 6**: When `Hook.FlockContinuousSolver` is `true` (default) and `FlockVelocityCoupling > 0.0001f`, `Flocking.Relaxation` executes a single-pass, zero-allocation (`stackalloc` for `N <= 128`) continuous solver combining:
      - *Smooth pairwise repulsion* (`FlockSolidDiameter = 15.2f` Remake units $\approx 29.2\text{ orig px}$, `FlockPushStiffness = 0.35f`, local 5% cursor modulation).
      - *Radial contact dashpot damping* (`FlockContactDamping = 0.15f`, opposing closing velocity inside `FlockSolidDiameter`).
@@ -142,7 +144,7 @@ Future physics tuning will follow a modular, isolated sequence:
    - **Collision Rate**: Reduced from $66.9\%$ (baseline) and $29.0\%$ (angular Boids) down to $3.2\%$ in 25-step turning rollouts (`analysis/datasets/flocking_model_benchmark_results.json`).
 4. **Phase 4: Global Game Pacing & Viewport Alignment (Resolved in PR 5)**:
    - **Why the Previous $1.20\times$ Discrepancy Occurred**: The legacy `BaseThrust[N]` table (`13.60 * N^(-0.205)`) was ~6% low at `N=1` and ~16–20% low for `N=2..30`, which caused Phase 4 to bump `BaseThrustConverter` `0.0020 → 0.0024` (making `N=1` `+13.4%` too fast at `212.2` vs `187.1 mVW/s` and splitting velocity vs. spatial scale by `1.198×`).
-   - **Unity Calibration (`Hook.cs`)**: PR 5 refits `BaseThrust[1..100]` to unbiased `|dx|/5` straight cruise across 17 archived recordings (`[1]=14.430f, [2]=14.190f, [3]=13.000f`, `[n]=19.2263*(n+1.70)^(-0.2653)` for `n=4..100`) and sets `BaseThrustConverter = 0.0020032f` and `ShotThrustConverter = 0.0013021f` (unity ratio `0.999997`). `ShotThrust[0..100]` (+ `49.12f` fallback) and `BoostPeakBase`/`BoostPeakSlope` (`48.07f`/`5.99f`) were rescaled by `1.198×` to keep Remake-unit bullet and boost speeds unchanged until the dedicated boost/split PR.
+   - **Unity Calibration (`Hook.cs`)**: PR 5 refits `BaseThrust[1..100]` to unbiased `|dx|/5` straight cruise across 17 archived recordings (`[1]=14.430f, [2]=14.190f, [3]=13.000f`, `[n]=19.2263*(n+1.70)^(-0.2653)` for `n=4..100`) and sets `BaseThrustConverter = 0.0020032f` and `ShotThrustConverter = 0.0013021f` (unity ratio `0.999997`). `ShotThrust[0..100]` (+ `49.12f` fallback) and the historical pre-PR-7 `BoostPeakBase`/`BoostPeakSlope` (`48.07f`/`5.99f`) were rescaled by `1.198×` to keep Remake-unit bullet and boost speeds unchanged (boost curves were subsequently calibrated in PR 7).
 
 ---
 
@@ -171,7 +173,7 @@ The following quantitative findings were uncovered using the `analysis/` physics
    - Discovered by the C# $\leftrightarrow$ Python Golden-Trace Parity Gate: `Fleet.Think()` evaluates `isBoosting = World.Time < BoostUntil` *before* updating `BoostUntil` on trigger, whereas `Ship.Think()` re-evaluates it *after*, skipping `SpeedDip` on the activation tick itself.
 7. **Unified Movement, Unity Converters & Fleet-Size Turn Rate (Calibrated in PR 5)**:
    - Refit `Hook.BaseThrust[1..100]`, restored unity viewport converters (`BaseThrustConverter = 0.0020032f`, `ShotThrustConverter = 0.0013021f`, `ratio = 0.999997`), and introduced `Hook.CalculateTurnRate(int shipCount)` (`TurnRate = 0.150f`, `TurnRateMulti = 0.315f`, `TurnRateRampHalfN = 1.5f`, `SpeedDip = 0.300f`).
-   - *Benchmarks (`run_movement_benchmark.py`, 17 recordings)*: Straight-cruise RMSE across 33 `N` values dropped `0.4485 → 0.0973 orig px/tick` (`5.84 → 1.267 mVW/s`; `N=1` error `+13.40% → +0.43%`). Out-of-sample 15-tick turning rollout `H15` across `107` held-out test windows dropped **`39.30 → 19.92 orig px`** (`20.47 → 10.38 mVW`, **-49.3%**; `N=1: 30.27 → 21.02`, `N=2..4: 48.43 → 32.01`, `N=5..10: 42.02 → 18.65`, `N=11+: 27.96 → 9.04`).
+   - *Benchmarks (`run_movement_benchmark.py`, 17 recordings)*: Straight-cruise RMSE across 33 `N` values dropped `0.4485 → 0.0973 orig px/tick` (`5.84 → 1.267 mVW/s`; `N=1` error `+13.40% → +0.43%`). Out-of-sample 15-tick turning rollout `H15` across `107` held-out test windows dropped **`39.30 → 19.92 orig px`** (`20.47 → 10.38 mVW`, **-49.3%**; after PR 6 continuous swarm solver, `39.53 → 19.77 orig px` on the refreshed benchmark).
    - *Cross-checks*: Spawn shootback rendered `mVW` RMSE improved further (`0.778 → 0.582` all `N`, `N=2: 1.787 → 0.943`, `N >= 4: 0.461`, `N=6..10: 0.344`). 18-slice flocking benchmark improved `H10` (`17.94 → 13.378`), `speed_cv_abs_error_2tick` (`0.0238 → 0.0182`), and `overlap` (`0.0189 → 0.0172`); `rdf_wasserstein` (`7.025`) and `nn_dist_wasserstein` (`4.966`) reflect removal of the artificial `1.198×` velocity-scale inflation (spatial `FlockSolidDiameter` remains queued for PR 6). Digital Twin `2LTLT1~F` `90..102s` achieved `H10 = 4.58 orig px` (`H25 = 11.03`). All 10/10 parity scenarios pass (`max_pos_err <= 6.37e-5`, `max_vel_err <= 1.07e-6`).
 8. **Momentum-Conserving Continuous Swarm Solver & Abandoned-Dispersion Root Cause (PR 6)**:
    - Forensics across 17 archived recordings (126 train / 115 held-out test clean zero-`isSplitting` slices) revealed true pairwise repulsion cutoff `28–29 orig px` (`15.2` Remake units), local alignment (`R = 45 orig px = 23.4`), gentle saturating cohesion, and excessive lateral pinching under `FlockMaxConvergenceAngle = 0.08f`.
@@ -179,4 +181,9 @@ The following quantitative findings were uncovered using the `analysis/` physics
    - *Data hygiene fix*: Filtered `isSplitting` cells from active fleet timelines in `regime_slicer.py` and `digital_twin.py`.
    - *Benchmarks (`run_flocking_benchmark.py`, 48 clean slices)*: vs. `PR5VelocityCoupledPBD`, `ContinuousSwarm (live PR 6)` cuts `rdf_wasserstein` `6.550 → 4.855` (`-25.9%`), `nn_dist_wasserstein` `5.511 → 3.623` (`-34.3%`), `aspect_ratio_wasserstein` `37.317 → 0.180`, `drift_10t_abs_error` `5.453 → 3.411` (`-37.4%`), and `angular_chatter` `0.02192 → 0.02080` (`-5.1%`). Trade-off: smoother dashpot + alignment yields lower simulated `speed_cv` (`0.0212` vs `0.0400`) and `heading_std` (`1.807°` vs `3.194°`).
    - *Cross-checks*: `run_movement_benchmark.py` turning `H15` improved further (`19.92 → 19.77 orig px`, `N=11+: 9.04 → 8.83`). Spawn shootback (`950` births) stayed tight (`N >= 4: 0.466 mVW`, all-`N: 0.686`, `N=6..10: 0.351`, `0%` backmost for `N >= 3`). Digital Twin `2FOXH6~P`: cruise `331.58..343.58` achieved `rdf = 1.437`, `nn = 1.784`, `overlap = 0.0%`, `H10 = 3.21 orig px` (`H25 = 3.29`); U-turn `48.14..60.14` achieved `rdf = 2.523`, `nn = 2.315`, `overlap = 0.0%`, `H25 = 14.24 orig px`. All **12/12** parity scenarios pass (`max_pos_err <= 1.18e-4`, `max_vel_err <= 6.17e-7`).
+9. **Boost Envelope, Linear Aim-Projection Split Selection, Anisotropic Abandon Dispersion & Cooldown (PR 7)**:
+   - *Split Selection Experiment (`1,587` clean splits)*: Empirically proved Idea 2 (`dot(pos - center, aimDir)` half-space projection, equivalent to cursor at infinity) over Idea 1 (finite-radius Euclidean distance to cursor). Pre-split (`t0-1`): `95.95%` ship accuracy / `84.56%` exact (`t0`: `98.69% / 95.02%`; `N>=10`: `96.84% / 77.03%`; sharp turns `>35°`: `97.18% / 89.61%`), vs `R=30` (`80.43% / 44.93%`, `N>=10`: `9.57%` exact) and `R=60` (`89.64% / 64.27%`). Ring-cut candidates (`R=30` beating `inf` by `>=2` ships): **`0 / 1,587`**. Replaced LINQ allocation in `Fleet.Think()` with zero-alloc `stackalloc` stable insertion sort.
+   - *Boost Envelope & Turn Rate (`206` train / `107` held-out test boosts, live C# `Game.Engine --physics-sim`)*: Switched `Hook.CalculateBoostPeak` to `56.50 * N_post^(-0.195)`, immediate 5-step surge (`(tBoost+1)/5` matching `Cell.cpp:9`), `BoostSustainRatio = 0.735f`, convex Phase 3 decel `(1-prog)^1.35`, and `Hook.CalculateBoostTurnRate(N)` (`0.040f -> 0.084f`). Held-out test errors dropped: `speed_RMSE: 6.675 → 5.185 orig px/t` (`-22.3%`), `H10: 69.85 → 43.14 orig px` (`-38.2%`), `H25: 86.68 → 76.08 orig px` (`-12.2%`), `turn_H25: 107.34 → 99.79 orig px`.
+   - *Cooldown & Abandoned Drift*: Hard cooldown floor is `26 ticks = 1040 ms` across all `N` (`85` chain-boosts at `dt=26`, `0` at `dt<=25`), matched via `BoostCooldownTimeM = 0.0f`, `BoostCooldownTimeB = 1000.0f`. Unbiased 8-tick abandoned drag median is `0.9753` (`4,421` tracks) -> `DragAbandoned = 0.975f`. Anisotropic abandon noise (`AbandonNoiseVelocity = 0.033f`, `AbandonNoiseLateralRatio = 0.48f`) replaces isotropic circle noise to reproduce longitudinal-dominated spread and `N`-scaling.
+   - *Parity & Issue #152*: Synced legacy `N > 100` fallbacks in `Game.Robots/HookComputer.cs` and `Game.Engine/wwwroot/src/models/worldConfig.ts` (`Closes #152`). Golden-Trace Parity Gate expanded to **14/14** scenarios (`< 1e-3`).
 

@@ -209,32 +209,44 @@ namespace Game.Engine.Core
                 if (isBoosting)
                 {
                     // 3-Phase Kinematic Boost Speed Profile
+                    float stepTimeMs = World.Hook.StepTime > 0 ? World.Hook.StepTime : 40f;
                     float scale = World.Hook.BaseThrustConverter * World.Hook.MaxMomentumCoefficient * (1f - (Fleet?.Burden ?? 0f));
-                    float vPeak = (World.Hook.BoostPeakBase - World.Hook.BoostPeakSlope * MathF.Log(fleetSize)) * scale;
+                    float vPeak = MathF.Max(baseCruiseSpeed, World.Hook.CalculateBoostPeak(fleetSize) * scale);
+                    float sustainRatio = float.IsFinite(World.Hook.BoostSustainRatio)
+                        ? Math.Clamp(World.Hook.BoostSustainRatio, 0.1f, 1.0f)
+                        : 0.735f;
+                    float vSustain = MathF.Max(baseCruiseSpeed, sustainRatio * vPeak);
+                    float decelExp = float.IsFinite(World.Hook.BoostDecelExponent)
+                        ? Math.Clamp(World.Hook.BoostDecelExponent, 0.25f, 4.0f)
+                        : 1.35f;
+                    float boostTurnRate = World.Hook.CalculateBoostTurnRate(fleetSize);
 
                     // Elapsed time in ticks (0.0 to 24.0)
                     long elapsedMs = World.Time - (Fleet.BoostUntil - World.Hook.BoostDuration);
-                    float tBoost = Math.Clamp(elapsedMs / 40f, 0f, 24f);
+                    float tBoost = Math.Clamp(elapsedMs / stepTimeMs, 0f, 24f);
 
-                    float vSustain = 0.77f * vPeak;
                     if (tBoost <= 4f)
                     {
                         // Phase 1: Initial Surge Ramp (0 - 160ms)
-                        effectiveSpeed = baseCruiseSpeed + (vPeak - baseCruiseSpeed) * (tBoost / 4f);
-                        maxTurnRate = World.Hook.BoostTurnRate;
+                        float surgeFrac = World.Hook.BoostImmediateSurge
+                            ? Math.Clamp((tBoost + 1f) / 5f, 0f, 1f)
+                            : Math.Clamp(tBoost / 4f, 0f, 1f);
+                        effectiveSpeed = baseCruiseSpeed + (vPeak - baseCruiseSpeed) * surgeFrac;
+                        maxTurnRate = boostTurnRate;
                     }
                     else if (tBoost <= 9f)
                     {
                         // Phase 2: Sustained Jet Burn Plateau (200 - 360ms)
                         effectiveSpeed = vSustain;
-                        maxTurnRate = World.Hook.BoostTurnRate;
+                        maxTurnRate = boostTurnRate;
                     }
                     else
                     {
-                        // Phase 3: Linear Exhaust Deceleration smoothly back to baseCruiseSpeed (400 - 1000ms)
-                        float decelProgress = (tBoost - 9f) / 15f;
-                        effectiveSpeed = vSustain - (vSustain - baseCruiseSpeed) * decelProgress;
-                        maxTurnRate = World.Hook.BoostTurnRate + (cruiseTurnRate - World.Hook.BoostTurnRate) * decelProgress;
+                        // Phase 3: Convex Exhaust Deceleration smoothly back to baseCruiseSpeed (400 - 1000ms)
+                        float decelProgress = Math.Clamp((tBoost - 9f) / 15f, 0f, 1f);
+                        float rem = Math.Clamp(1f - decelProgress, 0f, 1f);
+                        effectiveSpeed = baseCruiseSpeed + (vSustain - baseCruiseSpeed) * MathF.Pow(rem, decelExp);
+                        maxTurnRate = boostTurnRate + (cruiseTurnRate - boostTurnRate) * decelProgress;
                     }
                 }
                 else
@@ -349,10 +361,13 @@ namespace Game.Engine.Core
             }
             else
             {
-                Momentum = Momentum * World.Hook.DragAbandoned;
+                float drag = float.IsFinite(World.Hook.DragAbandoned)
+                    ? Math.Clamp(World.Hook.DragAbandoned, 0f, 1f)
+                    : 0.975f;
+                Momentum = Momentum * drag;
                 if (AngularVelocity != 0)
                 {
-                    AngularVelocity = AngularVelocity * World.Hook.DragAbandoned;
+                    AngularVelocity = AngularVelocity * drag;
                     if (MathF.Abs(AngularVelocity) < 0.000001f)
                         AngularVelocity = 0;
                 }

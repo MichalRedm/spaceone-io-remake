@@ -10,6 +10,7 @@ Pluggable physics components for composable fleet simulation:
 from __future__ import annotations
 
 import math
+import random
 from typing import Protocol
 
 from .state import FleetState, HookConfig, ShipState, TickControl
@@ -52,36 +53,95 @@ class LifecycleComponent(Protocol):
 
 
 class RemakeBoostSplit:
-    """Exact mirror of boost/split activation and abandoned ship damping in `Fleet.cs` & `Ship.cs`."""
+    """Exact mirror of boost/split activation, aim-projection split selection, and abandoned ship damping in `Fleet.cs` & `Ship.cs`."""
+
+    def __init__(self, rng: random.Random | None = None) -> None:
+        self._rng = rng if rng is not None else random.Random()
 
     def handle_trigger(self, state: FleetState, ctrl: TickControl, hook: HookConfig) -> tuple[bool, bool]:
         is_boosting = state.time_ms < state.boost_until
         is_boost_initial = False
         if state.time_ms > state.boost_cooldown_time and ctrl.boost and len(state.ships) > 1:
+            count = len(state.ships)
             state.boost_cooldown_time = state.time_ms + int(
-                hook.boost_cooldown_time_m * len(state.ships) + hook.boost_cooldown_time_b
+                hook.boost_cooldown_time_m * count + hook.boost_cooldown_time_b
             )
             state.boost_cooldown_start = state.time_ms
             state.boost_until = state.time_ms + hook.boost_duration
             state.boost_until2 = state.time_ms + hook.boost_duration2
             state.boost_start_time = state.time_ms
+
+            bm_x = sum(s.vx for s in state.ships)
+            bm_y = sum(s.vy for s in state.ships)
+            bm_sq = bm_x * bm_x + bm_y * bm_y
+            if bm_sq > 1e-8:
+                inv_bm = 1.0 / math.sqrt(bm_sq)
+                bv_x, bv_y = bm_x * inv_bm, bm_y * inv_bm
+            else:
+                bv_x, bv_y = 0.0, 0.0
+            comb_x = bv_x + ctrl.aim_target_x * 0.75
+            comb_y = bv_y + ctrl.aim_target_y * 0.75
+            state.boost_angle = (
+                math.atan2(comb_y, comb_x) if (comb_x * comb_x + comb_y * comb_y) > 1e-8 else state.fleet_angle
+            )
             is_boost_initial = True
 
-            mx = state.fleet_center_x + ctrl.aim_target_x
-            my = state.fleet_center_y + ctrl.aim_target_y
+            ship_loss = count // 2
+            if hook.boost_split_use_aim_projection:
+                split_cx = sum(s.x for s in state.ships) / count
+                split_cy = sum(s.y for s in state.ships) / count
+                aim_sq = ctrl.aim_target_x * ctrl.aim_target_x + ctrl.aim_target_y * ctrl.aim_target_y
+                if aim_sq > 1e-6:
+                    inv_a = 1.0 / math.sqrt(aim_sq)
+                    aim_dx, aim_dy = ctrl.aim_target_x * inv_a, ctrl.aim_target_y * inv_a
+                elif bm_sq > 1e-8:
+                    aim_dx, aim_dy = bv_x, bv_y
+                else:
+                    aim_dx, aim_dy = math.cos(state.fleet_angle), math.sin(state.fleet_angle)
+                scores = [(s.x - split_cx) * aim_dx + (s.y - split_cy) * aim_dy for s in state.ships]
+            else:
+                mx = state.fleet_center_x + ctrl.aim_target_x
+                my = state.fleet_center_y + ctrl.aim_target_y
+                scores = [-((mx - s.x) ** 2 + (my - s.y) ** 2) for s in state.ships]
 
-            ship_loss = int(math.floor(len(state.ships) / 2))
-            # Match C# LINQ OrderByDescending(distSq).Take(shipLoss)
-            ordered = sorted(
-                state.ships,
-                key=lambda s: (mx - s.x) ** 2 + (my - s.y) ** 2,
-                reverse=True,
+            # Python sorted() is Timsort (stable ascending), matching C# stable insertion sort on tie order.
+            order = sorted(range(count), key=lambda i: scores[i])
+            abandon_indices = set(order[:ship_loss])
+
+            noise_vel = hook.abandon_noise_velocity
+            has_vel_noise = math.isfinite(noise_vel) and noise_vel > 0.0
+            lat_ratio = (
+                _clamp(hook.abandon_noise_lateral_ratio, 0.0, 1.0)
+                if math.isfinite(hook.abandon_noise_lateral_ratio)
+                else 0.48
             )
-            to_abandon = set(id(s) for s in ordered[:ship_loss])
+            noise_rot = hook.abandon_noise_rotation
+            has_rot_noise = math.isfinite(noise_rot) and noise_rot > 0.0
+            fm_sq = state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y
+
             kept: list[ShipState] = []
-            for s in state.ships:
-                if id(s) in to_abandon:
+            for idx, s in enumerate(state.ships):
+                if idx in abandon_indices:
                     s.abandoned = True
+                    if has_vel_noise:
+                        msq = s.vx * s.vx + s.vy * s.vy
+                        if msq > 1e-8:
+                            inv_m = 1.0 / math.sqrt(msq)
+                            fwd_x, fwd_y = s.vx * inv_m, s.vy * inv_m
+                        elif fm_sq > 1e-8:
+                            inv_f = 1.0 / math.sqrt(fm_sq)
+                            fwd_x, fwd_y = state.fleet_mom_x * inv_f, state.fleet_mom_y * inv_f
+                        else:
+                            fwd_x, fwd_y = math.cos(state.fleet_angle), math.sin(state.fleet_angle)
+                        perp_x, perp_y = -fwd_y, fwd_x
+                        d_lon = (self._rng.random() * 2.0 - 1.0) * noise_vel
+                        d_lat = (self._rng.random() * 2.0 - 1.0) * (noise_vel * lat_ratio)
+                        s.vx += fwd_x * d_lon + perp_x * d_lat
+                        s.vy += fwd_y * d_lon + perp_y * d_lat
+                    if has_rot_noise:
+                        sign = 1.0 if self._rng.random() > 0.5 else -1.0
+                        mag = 0.25 * noise_rot + 0.75 * self._rng.random() * noise_rot
+                        s.angular_velocity = sign * mag
                     s.thrust_amount = 0.0
                     s.mode = 0
                     s.flock_vx = 0.0
@@ -97,7 +157,7 @@ class RemakeBoostSplit:
         return is_boosting, is_boost_initial
 
     def step_abandoned(self, state: FleetState, hook: HookConfig) -> None:
-        drag = hook.drag_abandoned
+        drag = _clamp(hook.drag_abandoned, 0.0, 1.0) if math.isfinite(hook.drag_abandoned) else 0.975
         for s in state.abandoned_ships:
             nvx = s.vx * drag
             nvy = s.vy * drag
@@ -133,7 +193,11 @@ class RemakeSteering:
             fleet_diff = _wrap_angle(angle - state.fleet_angle)
             if abs(fleet_diff) > 0.001:
                 state.fleet_turn_sign = 1.0 if fleet_diff >= 0.0 else -1.0
-            fleet_max_turn = hook.boost_turn_rate if is_boosting else hook.calculate_turn_rate(len(state.ships))
+            fleet_max_turn = (
+                hook.calculate_boost_turn_rate(len(state.ships))
+                if is_boosting
+                else hook.calculate_turn_rate(len(state.ships))
+            )
             state.fleet_angle += _clamp(fleet_diff, -fleet_max_turn, fleet_max_turn)
         elif state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y > 0.001:
             state.fleet_angle = math.atan2(state.fleet_mom_y, state.fleet_mom_x)
@@ -186,12 +250,15 @@ class RemakePropulsion:
 
     def apply(self, state: FleetState, hook: HookConfig, is_boosting: bool) -> None:
         fleet_size = max(1, len(state.ships))
+        step_ms = float(hook.step_time if hook.step_time > 0 else 40)
         cruise_turn_rate = hook.calculate_turn_rate(fleet_size)
+        boost_turn_rate = hook.calculate_boost_turn_rate(fleet_size)
         scale = hook.base_thrust_converter * hook.max_momentum_coefficient * (1.0 - state.burden)
-        v_peak = (hook.boost_peak_base - hook.boost_peak_slope * math.log(fleet_size)) * scale
+        raw_v_peak = hook.calculate_boost_peak(fleet_size) * scale
+        sustain_ratio = _clamp(hook.boost_sustain_ratio, 0.1, 1.0) if math.isfinite(hook.boost_sustain_ratio) else 0.735
+        decel_exp = _clamp(hook.boost_decel_exponent, 0.25, 4.0) if math.isfinite(hook.boost_decel_exponent) else 1.35
         elapsed_ms = state.time_ms - (state.boost_until - hook.boost_duration)
-        t_boost = _clamp(elapsed_ms / 40.0, 0.0, 24.0)
-        v_sustain = 0.77 * v_peak
+        t_boost = _clamp(elapsed_ms / step_ms, 0.0, 24.0)
 
         for ship in state.ships:
             base_cruise = ship.thrust_amount * hook.max_momentum_coefficient
@@ -206,16 +273,24 @@ class RemakePropulsion:
                 angle_diff = state.fleet_turn_sign * abs(angle_diff)
 
             if is_boosting:
+                v_peak = max(base_cruise, raw_v_peak)
+                v_sustain = max(base_cruise, sustain_ratio * v_peak)
                 if t_boost <= 4.0:
-                    eff_speed = base_cruise + (v_peak - base_cruise) * (t_boost / 4.0)
-                    max_turn = hook.boost_turn_rate
+                    surge_frac = (
+                        _clamp((t_boost + 1.0) / 5.0, 0.0, 1.0)
+                        if hook.boost_immediate_surge
+                        else _clamp(t_boost / 4.0, 0.0, 1.0)
+                    )
+                    eff_speed = base_cruise + (v_peak - base_cruise) * surge_frac
+                    max_turn = boost_turn_rate
                 elif t_boost <= 9.0:
                     eff_speed = v_sustain
-                    max_turn = hook.boost_turn_rate
+                    max_turn = boost_turn_rate
                 else:
-                    decel_prog = (t_boost - 9.0) / 15.0
-                    eff_speed = v_sustain - (v_sustain - base_cruise) * decel_prog
-                    max_turn = hook.boost_turn_rate + (cruise_turn_rate - hook.boost_turn_rate) * decel_prog
+                    decel_prog = _clamp((t_boost - 9.0) / 15.0, 0.0, 1.0)
+                    rem = _clamp(1.0 - decel_prog, 0.0, 1.0)
+                    eff_speed = base_cruise + (v_sustain - base_cruise) * (rem ** decel_exp)
+                    max_turn = boost_turn_rate + (cruise_turn_rate - boost_turn_rate) * decel_prog
             else:
                 turn_frac = abs(angle_diff) / math.pi
                 speed_dip = _clamp(hook.speed_dip, 0.0, 0.95) if math.isfinite(hook.speed_dip) else 0.0
@@ -386,7 +461,7 @@ class RemakePositionPBDFlocking:
         comp_r_sq = comp_r * comp_r
         cursor_pull = hook.flock_cursor_pull_strength if (math.isfinite(hook.flock_cursor_pull_strength) and hook.flock_cursor_pull_strength > 0.0) else 0.0
         ramp_ticks = hook.ship_spawn_ramp_ticks
-        settled_scale = hook.ship_spawn_settled_push_scale
+        settled_scale = hook.ship_spawn_settled_push_scale if (math.isfinite(hook.ship_spawn_settled_push_scale) and hook.ship_spawn_settled_push_scale > 0.0) else 0.0
         inv_step_ms = 1.0 / step_ms
 
         mom_sq = state.fleet_mom_x * state.fleet_mom_x + state.fleet_mom_y * state.fleet_mom_y
@@ -548,7 +623,7 @@ class RemakePositionPBDFlocking:
         coh_weight = hook.flock_cohesion_weight
         iterations = max(1, hook.flock_relaxation_iterations)
         ramp_ticks = hook.ship_spawn_ramp_ticks
-        settled_scale = hook.ship_spawn_settled_push_scale
+        settled_scale = hook.ship_spawn_settled_push_scale if (math.isfinite(hook.ship_spawn_settled_push_scale) and hook.ship_spawn_settled_push_scale > 0.0) else 0.0
         comp_r = hook.flock_cursor_compaction_radius
         comp_r_sq = comp_r * comp_r
         cursor_pull = hook.flock_cursor_pull_strength

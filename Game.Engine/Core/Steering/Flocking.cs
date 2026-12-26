@@ -91,7 +91,9 @@ namespace Game.Engine.Core.Steering
                 ? hook.FlockCursorPullStrength
                 : 0f;
             int spawnRampTicks = hook.ShipSpawnRampTicks;
-            float settledPushScale = hook.ShipSpawnSettledPushScale;
+            float settledPushScale = float.IsFinite(hook.ShipSpawnSettledPushScale) && hook.ShipSpawnSettledPushScale > 0f
+                ? hook.ShipSpawnSettledPushScale
+                : 0f;
             float invStepMs = 1f / stepTimeMs;
 
             float momSq = fleet.FleetMomentum.LengthSquared();
@@ -272,7 +274,9 @@ namespace Game.Engine.Core.Steering
             float cohesionWeight = hook.FlockCohesionWeight;
             int iterations = Math.Max(1, hook.FlockRelaxationIterations);
             int spawnRampTicks = hook.ShipSpawnRampTicks;
-            float settledPushScale = hook.ShipSpawnSettledPushScale;
+            float settledPushScale = float.IsFinite(hook.ShipSpawnSettledPushScale) && hook.ShipSpawnSettledPushScale > 0f
+                ? hook.ShipSpawnSettledPushScale
+                : 0f;
             float compactionRadius = hook.FlockCursorCompactionRadius;
             float compactionRadiusSq = compactionRadius * compactionRadius;
             float cursorPull = hook.FlockCursorPullStrength;

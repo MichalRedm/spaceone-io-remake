@@ -297,7 +297,8 @@ def build_digital_twin_s1rec(
     # Use a single consistent engine world scale (`vel_scale`) across positions, bft, and velocities
     # so distance/tick == velocity/tick with zero silent scale distortion.
     world_scale = scaler.orig_to_remake_velocity_scale()
-    viewport_spatial_scale_n0 = scaler.orig_to_remake_spatial_scale(len(frames[0]["ships"]))
+    active_n0 = len([c for c in frames[0]["ships"] if not c.get("isSplitting", False)]) or len(frames[0]["ships"])
+    viewport_spatial_scale_n0 = scaler.orig_to_remake_spatial_scale(active_n0)
     lead_in_ms = max(0, int(frames[0]["elapsed_ms"]))
 
     # Re-center around initial fleet centroid to avoid false OOB death inside Remake arena.

@@ -36,16 +36,23 @@ class HookConfig:
     turn_rate_multi: float = 0.315
     turn_rate_ramp_half_n: float = 1.5
     speed_dip: float = 0.300
-    boost_turn_rate: float = 0.0497
-    boost_peak_base: float = 48.07
+    boost_turn_rate: float = 0.040
+    boost_turn_rate_multi: float = 0.084
+    boost_peak_base: float = 56.50
     boost_peak_slope: float = 5.99
-    boost_cooldown_time_m: float = 14.0
-    boost_cooldown_time_b: float = 1080.0
+    boost_peak_exponent: float = 0.195
+    boost_sustain_ratio: float = 0.735
+    boost_decel_exponent: float = 1.35
+    boost_immediate_surge: bool = True
+    boost_split_use_aim_projection: bool = True
+    boost_cooldown_time_m: float = 0.0
+    boost_cooldown_time_b: float = 1000.0
     boost_speed: float = 0.0
     boost_duration: int = 1000
     boost_duration2: int = 1000
-    drag_abandoned: float = 0.98
-    abandon_noise_velocity: float = 0.030
+    drag_abandoned: float = 0.975
+    abandon_noise_velocity: float = 0.033
+    abandon_noise_lateral_ratio: float = 0.48
     abandon_noise_rotation: float = 0.0004
     flock_continuous_solver: bool = True
     flock_solid_diameter: float = 15.2
@@ -85,6 +92,28 @@ class HookConfig:
         excess = float(ship_count - 1)
         return base_rate + (float(self.turn_rate_multi) - base_rate) * (excess / (excess + half_n))
 
+    def calculate_boost_peak(self, ship_count: int) -> float:
+        """Exact mirror of `Hook.CalculateBoostPeak(int shipCount)`."""
+        n = max(1, int(ship_count))
+        peak_base = float(self.boost_peak_base) if (math.isfinite(self.boost_peak_base) and self.boost_peak_base > 0.0) else 56.50
+        if math.isfinite(self.boost_peak_exponent) and self.boost_peak_exponent > 0.0:
+            return peak_base * (n ** (-float(self.boost_peak_exponent)))
+        slope = float(self.boost_peak_slope) if math.isfinite(self.boost_peak_slope) else 0.0
+        return max(1.0, peak_base - slope * math.log(n))
+
+    def calculate_boost_turn_rate(self, ship_count: int) -> float:
+        """Exact mirror of `Hook.CalculateBoostTurnRate(int shipCount)`."""
+        base_rate = float(self.boost_turn_rate) if math.isfinite(self.boost_turn_rate) else 0.040
+        if ship_count <= 1 or not math.isfinite(self.boost_turn_rate_multi) or self.boost_turn_rate_multi <= 0.0:
+            return base_rate
+        if math.isinf(self.turn_rate_ramp_half_n) and self.turn_rate_ramp_half_n > 0.0:
+            return base_rate
+        half_n = float(self.turn_rate_ramp_half_n) if (math.isfinite(self.turn_rate_ramp_half_n) and self.turn_rate_ramp_half_n > 0.0) else 0.0
+        if half_n <= 0.0:
+            return float(self.boost_turn_rate_multi)
+        excess = float(ship_count - 1)
+        return base_rate + (float(self.boost_turn_rate_multi) - base_rate) * (excess / (excess + half_n))
+
     @classmethod
     def from_csharp_hook(cls, hook_dict: Mapping[str, Any]) -> HookConfig:
         """Constructs a `HookConfig` directly from `Game.Engine --dump-default-hook` JSON."""
@@ -98,16 +127,23 @@ class HookConfig:
             turn_rate_multi=float(hook_dict.get("TurnRateMulti", 0.315)),
             turn_rate_ramp_half_n=float(hook_dict.get("TurnRateRampHalfN", 1.5)),
             speed_dip=float(hook_dict.get("SpeedDip", 0.300)),
-            boost_turn_rate=float(hook_dict.get("BoostTurnRate", 0.0497)),
-            boost_peak_base=float(hook_dict.get("BoostPeakBase", 48.07)),
+            boost_turn_rate=float(hook_dict.get("BoostTurnRate", 0.040)),
+            boost_turn_rate_multi=float(hook_dict.get("BoostTurnRateMulti", 0.084)),
+            boost_peak_base=float(hook_dict.get("BoostPeakBase", 56.50)),
             boost_peak_slope=float(hook_dict.get("BoostPeakSlope", 5.99)),
-            boost_cooldown_time_m=float(hook_dict.get("BoostCooldownTimeM", 14.0)),
-            boost_cooldown_time_b=float(hook_dict.get("BoostCooldownTimeB", 1080.0)),
+            boost_peak_exponent=float(hook_dict.get("BoostPeakExponent", 0.195)),
+            boost_sustain_ratio=float(hook_dict.get("BoostSustainRatio", 0.735)),
+            boost_decel_exponent=float(hook_dict.get("BoostDecelExponent", 1.35)),
+            boost_immediate_surge=bool(hook_dict.get("BoostImmediateSurge", True)),
+            boost_split_use_aim_projection=bool(hook_dict.get("BoostSplitUseAimProjection", True)),
+            boost_cooldown_time_m=float(hook_dict.get("BoostCooldownTimeM", 0.0)),
+            boost_cooldown_time_b=float(hook_dict.get("BoostCooldownTimeB", 1000.0)),
             boost_speed=float(hook_dict.get("BoostSpeed", 0.0)),
             boost_duration=int(hook_dict.get("BoostDuration", 1000)),
             boost_duration2=int(hook_dict.get("BoostDuration2", 1000)),
-            drag_abandoned=float(hook_dict.get("DragAbandoned", 0.98)),
-            abandon_noise_velocity=float(hook_dict.get("AbandonNoiseVelocity", 0.030)),
+            drag_abandoned=float(hook_dict.get("DragAbandoned", 0.975)),
+            abandon_noise_velocity=float(hook_dict.get("AbandonNoiseVelocity", 0.033)),
+            abandon_noise_lateral_ratio=float(hook_dict.get("AbandonNoiseLateralRatio", 0.48)),
             abandon_noise_rotation=float(hook_dict.get("AbandonNoiseRotation", 0.0004)),
             flock_continuous_solver=bool(hook_dict.get("FlockContinuousSolver", True)),
             flock_solid_diameter=float(hook_dict.get("FlockSolidDiameter", 15.2)),
