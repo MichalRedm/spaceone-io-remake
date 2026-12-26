@@ -244,36 +244,49 @@ namespace Game.Engine.Core
                     maxTurnRate = World.Hook.TurnRate;
                 }
 
-                // Two-phase spawn velocity curve: a brief shootback slowdown followed by a smooth
-                // catch-up surge so newly spawned ships visibly lag and tuck back into formation.
+                // Exponential EMA spawn ringdown matching original Cell.cpp (INTERP_TIME = 100 ms)
+                // when ShipSpawnRampDecay is in (0, 1); falls back to the legacy 2-phase smoothstep +
+                // sine catch-up curve when ShipSpawnRampDecay <= 0 or >= 1.
+                bool wasSpawning = false;
                 if (SpawnTicksRemaining > 0 && World.Hook.ShipSpawnRampTicks > 0)
                 {
+                    wasSpawning = true;
                     int rampTicks = World.Hook.ShipSpawnRampTicks;
-                    int stepIndex = rampTicks - SpawnTicksRemaining;
+                    int stepIndex = Math.Max(0, rampTicks - SpawnTicksRemaining);
                     SpawnTicksRemaining--;
 
                     float baseMultiplier = World.Hook.ShipAddMomentumMultiplier;
-                    float catchupPeak = World.Hook.ShipSpawnCatchupMultiplier;
-                    int fleetCount = Fleet?.Ships?.Count ?? 1;
+                    baseMultiplier = float.IsFinite(baseMultiplier) ? Math.Clamp(baseMultiplier, 0f, 1f) : 0f;
+
+                    float rampDecay = World.Hook.ShipSpawnRampDecay;
                     float spawnMultiplier = 1.0f;
 
                     if (SpawnTicksRemaining > 0 && rampTicks >= 2)
                     {
-                        int activeSteps = rampTicks - 1;
-                        bool useCatchup = rampTicks >= 3 && catchupPeak > 1.0f && fleetCount > 2;
-                        int slowSteps = rampTicks >= 3 ? Math.Max(1, activeSteps / 2) : activeSteps;
-
-                        if (stepIndex < slowSteps)
+                        if (rampDecay > 0f && rampDecay < 1f)
                         {
-                            float progress = (stepIndex + 1) / (float)(slowSteps + 1);
-                            float eased = progress * progress * (3.0f - 2.0f * progress);
-                            spawnMultiplier = baseMultiplier + (1.0f - baseMultiplier) * eased;
+                            spawnMultiplier = 1.0f - (1.0f - baseMultiplier) * MathF.Pow(rampDecay, stepIndex + 1);
                         }
-                        else if (useCatchup)
+                        else
                         {
-                            int catchupSteps = activeSteps - slowSteps;
-                            float u = (stepIndex - slowSteps + 0.5f) / catchupSteps;
-                            spawnMultiplier = 1.0f + (catchupPeak - 1.0f) * MathF.Sin(MathF.PI * u);
+                            float catchupPeak = World.Hook.ShipSpawnCatchupMultiplier;
+                            int fleetCount = Fleet?.Ships?.Count ?? 1;
+                            int activeSteps = rampTicks - 1;
+                            bool useCatchup = rampTicks >= 3 && catchupPeak > 1.0f && fleetCount > 2;
+                            int slowSteps = rampTicks >= 3 ? Math.Max(1, activeSteps / 2) : activeSteps;
+
+                            if (stepIndex < slowSteps)
+                            {
+                                float progress = (stepIndex + 1) / (float)(slowSteps + 1);
+                                float eased = progress * progress * (3.0f - 2.0f * progress);
+                                spawnMultiplier = baseMultiplier + (1.0f - baseMultiplier) * eased;
+                            }
+                            else if (useCatchup)
+                            {
+                                int catchupSteps = activeSteps - slowSteps;
+                                float u = (stepIndex - slowSteps + 0.5f) / catchupSteps;
+                                spawnMultiplier = 1.0f + (catchupPeak - 1.0f) * MathF.Sin(MathF.PI * u);
+                            }
                         }
                     }
 
@@ -293,17 +306,23 @@ namespace Game.Engine.Core
                     effectiveSpeed * MathF.Sin(newAngle)
                 );
 
-                float velCoupling = Math.Clamp(World.Hook.FlockVelocityCoupling, 0f, 1f);
+                float velCoupling = World.Hook.FlockVelocityCoupling;
+                velCoupling = float.IsFinite(velCoupling) ? Math.Clamp(velCoupling, 0f, 1f) : 0f;
                 if (velCoupling > 0.0001f)
                 {
-                    float damping = Math.Clamp(World.Hook.FlockVelocityDamping, 0f, 0.95f);
-                    float maxRatio = Math.Max(0f, World.Hook.FlockMaxImpulseRatio);
+                    float damping = World.Hook.FlockVelocityDamping;
+                    damping = float.IsFinite(damping) ? Math.Clamp(damping, 0f, 0.95f) : 0f;
+                    float maxRatio = World.Hook.FlockMaxImpulseRatio;
+                    if (!(maxRatio > 0f) || float.IsInfinity(maxRatio))
+                        maxRatio = 0f;
+
                     Vector2 nextFlock = FlockVelocity * damping + PendingFlockImpulse;
                     if (float.IsNaN(nextFlock.X) || float.IsNaN(nextFlock.Y) || float.IsInfinity(nextFlock.X) || float.IsInfinity(nextFlock.Y))
                         nextFlock = Vector2.Zero;
 
-                    float maxFlockSpeed = effectiveSpeed * maxRatio;
-                    if (maxFlockSpeed <= 1e-6f)
+                    float flockSpeedRef = wasSpawning ? MathF.Max(effectiveSpeed, baseCruiseSpeed) : effectiveSpeed;
+                    float maxFlockSpeed = flockSpeedRef * maxRatio;
+                    if (!(maxFlockSpeed > 1e-6f))
                     {
                         nextFlock = Vector2.Zero;
                     }

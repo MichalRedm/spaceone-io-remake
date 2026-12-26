@@ -220,27 +220,34 @@ class RemakePropulsion:
                 eff_speed = base_cruise * (1.0 - hook.speed_dip * turn_frac)
                 max_turn = hook.turn_rate
 
+            was_spawning = False
             if ship.spawn_ticks_remaining > 0 and hook.ship_spawn_ramp_ticks > 0:
+                was_spawning = True
                 ramp_ticks = hook.ship_spawn_ramp_ticks
-                step_index = ramp_ticks - ship.spawn_ticks_remaining
+                step_index = max(0, ramp_ticks - ship.spawn_ticks_remaining)
                 ship.spawn_ticks_remaining -= 1
 
                 base_mult = hook.ship_add_momentum_multiplier
-                catchup_peak = hook.ship_spawn_catchup_multiplier
+                base_mult = _clamp(base_mult, 0.0, 1.0) if math.isfinite(base_mult) else 0.0
+                ramp_decay = hook.ship_spawn_ramp_decay
                 spawn_mult = 1.0
 
                 if ship.spawn_ticks_remaining > 0 and ramp_ticks >= 2:
-                    active_steps = ramp_ticks - 1
-                    use_catchup = ramp_ticks >= 3 and catchup_peak > 1.0 and fleet_size > 2
-                    slow_steps = max(1, active_steps // 2) if ramp_ticks >= 3 else active_steps
-                    if step_index < slow_steps:
-                        progress = (step_index + 1) / float(slow_steps + 1)
-                        eased = progress * progress * (3.0 - 2.0 * progress)
-                        spawn_mult = base_mult + (1.0 - base_mult) * eased
-                    elif use_catchup:
-                        catchup_steps = active_steps - slow_steps
-                        u = (step_index - slow_steps + 0.5) / float(catchup_steps)
-                        spawn_mult = 1.0 + (catchup_peak - 1.0) * math.sin(math.pi * u)
+                    if 0.0 < ramp_decay < 1.0:
+                        spawn_mult = 1.0 - (1.0 - base_mult) * (ramp_decay ** (step_index + 1))
+                    else:
+                        catchup_peak = hook.ship_spawn_catchup_multiplier
+                        active_steps = ramp_ticks - 1
+                        use_catchup = ramp_ticks >= 3 and catchup_peak > 1.0 and fleet_size > 2
+                        slow_steps = max(1, active_steps // 2) if ramp_ticks >= 3 else active_steps
+                        if step_index < slow_steps:
+                            progress = (step_index + 1) / float(slow_steps + 1)
+                            eased = progress * progress * (3.0 - 2.0 * progress)
+                            spawn_mult = base_mult + (1.0 - base_mult) * eased
+                        elif use_catchup:
+                            catchup_steps = active_steps - slow_steps
+                            u = (step_index - slow_steps + 0.5) / float(catchup_steps)
+                            spawn_mult = 1.0 + (catchup_peak - 1.0) * math.sin(math.pi * u)
 
                 eff_speed *= spawn_mult
             elif ship.spawn_ticks_remaining > 0:
@@ -250,16 +257,21 @@ class RemakePropulsion:
             base_vx = eff_speed * math.cos(new_ang)
             base_vy = eff_speed * math.sin(new_ang)
 
-            vel_coupling = _clamp(hook.flock_velocity_coupling, 0.0, 1.0)
+            vel_coupling = hook.flock_velocity_coupling
+            vel_coupling = _clamp(vel_coupling, 0.0, 1.0) if math.isfinite(vel_coupling) else 0.0
             if vel_coupling > 0.0001:
-                damping = _clamp(hook.flock_velocity_damping, 0.0, 0.95)
-                max_ratio = max(0.0, hook.flock_max_impulse_ratio)
+                damping = hook.flock_velocity_damping
+                damping = _clamp(damping, 0.0, 0.95) if math.isfinite(damping) else 0.0
+                max_ratio = hook.flock_max_impulse_ratio
+                if not (max_ratio > 0.0) or math.isinf(max_ratio):
+                    max_ratio = 0.0
                 nfx = ship.flock_vx * damping + ship.pending_flock_vx
                 nfy = ship.flock_vy * damping + ship.pending_flock_vy
                 if not (math.isfinite(nfx) and math.isfinite(nfy)):
                     nfx, nfy = 0.0, 0.0
-                max_flock_spd = eff_speed * max_ratio
-                if max_flock_spd <= 1e-6:
+                flock_speed_ref = max(eff_speed, base_cruise) if was_spawning else eff_speed
+                max_flock_spd = flock_speed_ref * max_ratio
+                if not (max_flock_spd > 1e-6):
                     nfx, nfy = 0.0, 0.0
                 else:
                     fsq = nfx * nfx + nfy * nfy
@@ -298,6 +310,8 @@ def _attenuate_spawn_push(
     settled_push_scale: float,
     fwd_x: float,
     fwd_y: float,
+    self_index: int,
+    other_index: int,
 ) -> tuple[float, float, float]:
     if self_spawn_rem <= 0 and other_spawn_rem <= 0:
         return px, py, 1.0
@@ -305,8 +319,20 @@ def _attenuate_spawn_push(
         ramp_progress = _clamp(1.0 - (other_spawn_rem / float(ramp_ticks)), 0.0, 1.0) if ramp_ticks > 0 else 1.0
         scale = ramp_progress * settled_push_scale
         return px * scale, py * scale, scale
+    raw_sq = px * px + py * py
     dot = px * fwd_x + py * fwd_y
-    return px - fwd_x * dot, py - fwd_y * dot, 1.0
+    lat_x = px - fwd_x * dot
+    lat_y = py - fwd_y * dot
+    if raw_sq > 1e-8 and (lat_x * lat_x + lat_y * lat_y) < 1e-4 * raw_sq:
+        parity = 1.0 if ((self_index ^ other_index) & 1) == 0 else -1.0
+        order = 1.0 if self_index > other_index else -1.0
+        sign = parity * order
+        perp_x = -fwd_y
+        perp_y = fwd_x
+        mag = sign * math.sqrt(raw_sq) * 0.35
+        lat_x = perp_x * mag
+        lat_y = perp_y * mag
+    return lat_x, lat_y, 1.0
 
 
 class RemakePositionPBDFlocking:
@@ -421,10 +447,10 @@ class RemakePositionPBDFlocking:
 
                     sb = ships[j].spawn_ticks_remaining
                     px_a, py_a, w_a = _attenuate_spawn_push(
-                        -raw_x, -raw_y, sa, sb, ramp_ticks, settled_scale, fwd_x, fwd_y
+                        -raw_x, -raw_y, sa, sb, ramp_ticks, settled_scale, fwd_x, fwd_y, i, j
                     )
                     px_b, py_b, w_b = _attenuate_spawn_push(
-                        raw_x, raw_y, sb, sa, ramp_ticks, settled_scale, fwd_x, fwd_y
+                        raw_x, raw_y, sb, sa, ramp_ticks, settled_scale, fwd_x, fwd_y, j, i
                     )
                     disp_x[i] += px_a
                     disp_y[i] += py_a
@@ -592,8 +618,12 @@ class RemakeAddShipLifecycle:
             avg_y = sum(s.y for s in state.ships) / n
             avg_vx = sum(s.vx for s in state.ships) / n
             avg_vy = sum(s.vy for s in state.ships) / n
-            lead_x = avg_vx * (step_ms * hook.ship_spawn_forward_lead)
-            lead_y = avg_vy * (step_ms * hook.ship_spawn_forward_lead)
+            forward_lead = hook.ship_spawn_forward_lead if math.isfinite(hook.ship_spawn_forward_lead) else 0.0
+            init_mom_mult = hook.ship_add_momentum_multiplier
+            if not math.isfinite(init_mom_mult) or init_mom_mult < 0.0:
+                init_mom_mult = 0.0
+            lead_x = avg_vx * (step_ms * forward_lead)
+            lead_y = avg_vy * (step_ms * forward_lead)
             mom_sq = avg_vx * avg_vx + avg_vy * avg_vy
             ang = math.atan2(avg_vy, avg_vx) if mom_sq > 1e-6 else state.fleet_angle
 
@@ -603,12 +633,12 @@ class RemakeAddShipLifecycle:
                 y=avg_y + lead_y,
                 orig_x=avg_x + lead_x,
                 orig_y=avg_y + lead_y,
-                vx=avg_vx * hook.ship_add_momentum_multiplier,
-                vy=avg_vy * hook.ship_add_momentum_multiplier,
+                vx=avg_vx * init_mom_mult,
+                vy=avg_vy * init_mom_mult,
                 angle=ang,
                 orig_angle=ang,
                 def_time_ms=state.time_ms,
-                spawn_ticks_remaining=hook.ship_spawn_ramp_ticks,
+                spawn_ticks_remaining=max(0, hook.ship_spawn_ramp_ticks),
                 abandoned=False,
                 mode=0,
                 is_dirty=True,

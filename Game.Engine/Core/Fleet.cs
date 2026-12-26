@@ -192,14 +192,20 @@ namespace Game.Engine.Core
                 Vector2 avgPosition = position / count;
                 Vector2 avgMomentum = momentum / count;
                 float stepTimeMs = World.Hook.StepTime > 0 ? World.Hook.StepTime : 40f;
-                Vector2 leadOffset = avgMomentum * (stepTimeMs * World.Hook.ShipSpawnForwardLead);
+                float forwardLead = float.IsFinite(World.Hook.ShipSpawnForwardLead)
+                    ? World.Hook.ShipSpawnForwardLead
+                    : 0f;
+                float initMomentumMult = World.Hook.ShipAddMomentumMultiplier;
+                if (!float.IsFinite(initMomentumMult) || initMomentumMult < 0f)
+                    initMomentumMult = 0f;
+                Vector2 leadOffset = avgMomentum * (stepTimeMs * forwardLead);
 
                 ship.Position = avgPosition + leadOffset;
-                ship.Momentum = avgMomentum * World.Hook.ShipAddMomentumMultiplier;
+                ship.Momentum = avgMomentum * initMomentumMult;
                 ship.Angle = avgMomentum.LengthSquared() > 1e-6f
                     ? MathF.Atan2(avgMomentum.Y, avgMomentum.X)
                     : FleetAngle;
-                ship.SpawnTicksRemaining = World.Hook.ShipSpawnRampTicks;
+                ship.SpawnTicksRemaining = Math.Max(0, World.Hook.ShipSpawnRampTicks);
             }
             else
             {

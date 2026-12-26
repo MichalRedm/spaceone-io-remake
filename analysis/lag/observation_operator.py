@@ -63,6 +63,56 @@ class ForwardObservationOperator:
         return out
 
     @staticmethod
+    def render_original_cell_cpp_timeline(
+        positions: np.ndarray,
+        arrival_times_ms: np.ndarray,
+        sample_times_ms: np.ndarray,
+        interp_ms: float = 100.0,
+    ) -> np.ndarray:
+        """
+        Exact mirror of `Cell.cpp` (`UpdatePos`, `Update`, constructor) recursive EMA interpolation:
+          - On cell birth (`arr[0]`), `m_fOld = m_fNew = pos[0]`, `m_fUpdateTime = 0.0`.
+          - On each subsequent arrival `arr[k]`, `UpdatePos()` blends `alpha = clip((arr[k] - upd_t) / interp_ms, 0, 1)`,
+            sets `m_fOld = m_fPos`, `m_fNew = pos[k]`, `upd_t = arr[k]`.
+          - At sample time `t >= arr[0]`, evaluates `alpha = clip((t - upd_t) / interp_ms, 0, 1)`.
+          - Samples strictly before `arr[0]` emit `NaN` (entity does not yet exist).
+        """
+        pos = np.asarray(positions, dtype=np.float64)
+        arr = np.asarray(arrival_times_ms, dtype=np.float64)
+        samples = np.asarray(sample_times_ms, dtype=np.float64)
+
+        out = np.full((samples.shape[0],) + pos.shape[1:], np.nan, dtype=np.float64)
+        if pos.shape[0] == 0 or arr.shape[0] == 0 or samples.shape[0] == 0:
+            return out
+
+        inv_interp = 1.0 / max(1e-9, float(interp_ms))
+        n_pkts = min(pos.shape[0], arr.shape[0])
+        old_p: np.ndarray | None = None
+        new_p: np.ndarray | None = None
+        upd_t = 0.0
+        k = 0
+
+        for m, t in enumerate(samples):
+            t_f = float(t)
+            while k < n_pkts and float(arr[k]) <= t_f + 1e-9:
+                arr_t = float(arr[k])
+                if old_p is None:
+                    old_p = pos[k].copy()
+                    new_p = pos[k].copy()
+                    upd_t = 0.0
+                else:
+                    alpha_u = float(np.clip((arr_t - upd_t) * inv_interp, 0.0, 1.0))
+                    cur_p = alpha_u * (new_p - old_p) + old_p
+                    old_p = cur_p
+                    new_p = pos[k].copy()
+                    upd_t = arr_t
+                k += 1
+            if old_p is not None and new_p is not None:
+                alpha = float(np.clip((t_f - upd_t) * inv_interp, 0.0, 1.0))
+                out[m] = alpha * (new_p - old_p) + old_p
+        return out
+
+    @staticmethod
     def render_remake_client_timeline(
         orig_positions: np.ndarray,
         momentums_per_ms: np.ndarray,

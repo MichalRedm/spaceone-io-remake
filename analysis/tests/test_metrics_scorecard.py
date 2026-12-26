@@ -256,3 +256,36 @@ def test_anisotropic_force_map_detects_repulsion_behind_and_ahead() -> None:
     )
     assert fmap["sample_count"] == 2
     assert fmap["dv_parallel"].shape == (8, 8)
+
+
+def test_cell_cpp_timeline_steady_state_lag_and_newborn_shootback() -> None:
+    from analysis.lag.observation_operator import ForwardObservationOperator
+
+    # Settled ship moving at v = 10 px/tick (40 ms ticks); pre-warmed long enough for exact EMA steady state.
+    # For recursive EMA with alpha = 40/100 = 0.4, lag at packet arrival is 1.5 ticks (Wait: 1.0 + 0.6/0.4 = 2.5 -> actually let's verify exact recurrence!).
+    # Wait: after arrival at k*40, old = prev_cur, new = k*v; at t = k*40 (alpha=0), pos = old = (k - 1 - 0.6/0.4)?
+    # Check analytically: at steady state, cur(k) = 0.4 * k*v + 0.6 * cur(k-1) => lag = 1.5 ticks at end of interval, 2.5 ticks at start of interval!
+    n_ticks = 40
+    v = 10.0
+    arr_s = np.arange(n_ticks, dtype=np.float64) * 40.0
+    pos_s = np.stack([np.arange(n_ticks, dtype=np.float64) * v, np.zeros(n_ticks)], axis=1)
+    # Sample exactly at tick arrivals starting from tick 25 (birth = 0ms aligned to tick 25)
+    t_eval = np.arange(25, 34, dtype=np.float64) * 40.0
+    rend_s = ForwardObservationOperator.render_original_cell_cpp_timeline(pos_s, arr_s, t_eval, interp_ms=100.0)
+    # At exact arrival t = k*40, m_fPos == m_fOld == cur(k-1) = ((k-1) - 1.5) * v = (k - 2.5) * v
+    expected_s = (np.arange(25, 34, dtype=np.float64) - 2.5) * v
+    assert np.allclose(rend_s[:, 0], expected_s, atol=1e-4)
+
+    # Newborn born at tick 25 (pos = k_rel * v): holds stationary on [0, 40 ms], then geometric relaxation
+    arr_nb = np.arange(25, 34, dtype=np.float64) * 40.0
+    pos_nb = np.stack([np.arange(9, dtype=np.float64) * v, np.zeros(9)], axis=1)
+    t_with_pre = np.array([24 * 40.0] + list(t_eval))
+    rend_nb = ForwardObservationOperator.render_original_cell_cpp_timeline(pos_nb, arr_nb, t_with_pre, interp_ms=100.0)
+    assert np.isnan(rend_nb[0, 0])
+    # First tick [0, 40 ms] holds at 0.0 -> step 0 displacement is 0.0
+    assert rend_nb[1, 0] == pytest.approx(0.0, abs=1e-6)
+    assert rend_nb[2, 0] == pytest.approx(0.0, abs=1e-6)
+    # Subsequent tick step grows as v * (1 - 0.6^(k-1))
+    deltas = np.diff(rend_nb[1:, 0])
+    for k in range(1, len(deltas)):
+        assert deltas[k] == pytest.approx(v * (1.0 - 0.6**k), abs=1e-5)

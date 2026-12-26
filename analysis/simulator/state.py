@@ -57,11 +57,12 @@ class HookConfig:
     flock_steering_fade_radius: float = 62.5
     flock_max_convergence_angle: float = 0.08
     ship_add_radius: int = 3
-    ship_add_momentum_multiplier: float = 0.20
-    ship_spawn_catchup_multiplier: float = 1.15
-    ship_spawn_ramp_ticks: int = 3
+    ship_add_momentum_multiplier: float = 0.05
+    ship_spawn_catchup_multiplier: float = 1.0
+    ship_spawn_ramp_ticks: int = 7
+    ship_spawn_ramp_decay: float = 0.56
     ship_spawn_settled_push_scale: float = 0.0
-    ship_spawn_forward_lead: float = 0.50
+    ship_spawn_forward_lead: float = 1.70
     ship_size: int = 10
 
     @classmethod
@@ -99,11 +100,12 @@ class HookConfig:
             flock_steering_fade_radius=float(hook_dict.get("FlockSteeringFadeRadius", 62.5)),
             flock_max_convergence_angle=float(hook_dict.get("FlockMaxConvergenceAngle", 0.08)),
             ship_add_radius=int(hook_dict.get("ShipAddRadius", 3)),
-            ship_add_momentum_multiplier=float(hook_dict.get("ShipAddMomentumMultiplier", 0.20)),
-            ship_spawn_catchup_multiplier=float(hook_dict.get("ShipSpawnCatchupMultiplier", 1.15)),
-            ship_spawn_ramp_ticks=int(hook_dict.get("ShipSpawnRampTicks", 3)),
+            ship_add_momentum_multiplier=float(hook_dict.get("ShipAddMomentumMultiplier", 0.05)),
+            ship_spawn_catchup_multiplier=float(hook_dict.get("ShipSpawnCatchupMultiplier", 1.0)),
+            ship_spawn_ramp_ticks=int(hook_dict.get("ShipSpawnRampTicks", 7)),
+            ship_spawn_ramp_decay=float(hook_dict.get("ShipSpawnRampDecay", 0.56)),
             ship_spawn_settled_push_scale=float(hook_dict.get("ShipSpawnSettledPushScale", 0.0)),
-            ship_spawn_forward_lead=float(hook_dict.get("ShipSpawnForwardLead", 0.50)),
+            ship_spawn_forward_lead=float(hook_dict.get("ShipSpawnForwardLead", 1.70)),
         )
 
 

@@ -189,3 +189,87 @@ def test_head_on_longitudinal_overlap_preserves_flocking_impulses_and_euler(floc
         px, py = prev_pos[s.ship_id]
         assert (s.x - px) == pytest.approx(s.vx * hook.step_time, abs=1e-4)
         assert (s.y - py) == pytest.approx(s.vy * hook.step_time, abs=1e-4)
+
+
+def test_nan_flock_max_impulse_ratio_clamps_to_zero_without_bypass() -> None:
+    hook = HookConfig(flock_solid_diameter=20.0, flock_push_stiffness=0.5, flock_max_impulse_ratio=float("nan"))
+    sim = make_remake_mirror_simulator()
+    s0 = _overlapping_pair_state(hook.step_time)
+    nxt = sim.step(s0, TickControl(aim_target_x=300.0, aim_target_y=0.0), hook)
+    for s in nxt.ships:
+        assert np.isfinite(s.vx) and np.isfinite(s.vy)
+        assert s.flock_vx == 0.0
+        assert s.flock_vy == 0.0
+
+
+def test_spawn_exponential_ringdown_and_n1_to_n2_collinear_settling() -> None:
+    hook = HookConfig()
+    sim = make_remake_mirror_simulator()
+    ctrl = TickControl(aim_target_x=400.0, aim_target_y=0.0)
+
+    # 1. N=5->6 exponential EMA ringdown & zero backmost ejection
+    v5 = hook.base_thrust[5] * hook.base_thrust_converter * hook.max_momentum_coefficient
+    init_5 = [
+        ShipState(i + 1, x, y, x, y, v5, 0.0, 0.0, 0.0, def_time_ms=1000)
+        for i, (x, y) in enumerate([(-19.0, -19.0), (-19.0, 19.0), (0.0, -19.0), (0.0, 19.0), (19.0, 0.0)])
+    ]
+    st = FleetState(time_ms=1000, fleet_angle=0.0, fleet_turn_sign=1.0, ships=init_5, next_id=6)
+    for _ in range(15):
+        st = sim.step(st, ctrl, hook)
+    known = {s.ship_id for s in st.ships}
+    st = sim.step(st, TickControl(aim_target_x=400.0, aim_target_y=0.0, add_ships=1), hook)
+    nb_id = next(s.ship_id for s in st.ships if s.ship_id not in known)
+
+    v_ratios = []
+    for k in range(8):
+        nb = next(s for s in st.ships if s.ship_id == nb_id)
+        settled = [s for s in st.ships if s.ship_id != nb_id]
+        sv_x = sum(s.vx for s in settled) / len(settled)
+        v_ratios.append(nb.vx / sv_x)
+        if k in (5, 7):
+            sc_x = sum(s.x for s in settled) / len(settled)
+            assert (nb.x - sc_x) >= min(s.x - sc_x for s in settled)
+        st = sim.step(st, ctrl, hook)
+
+    assert v_ratios[0] == pytest.approx(0.05, abs=0.02)
+    assert v_ratios[1] == pytest.approx(1.0 - 0.95 * 0.56, abs=0.05)
+    assert v_ratios[2] == pytest.approx(1.0 - 0.95 * (0.56**2), abs=0.06)
+    assert v_ratios[7] == pytest.approx(1.0, abs=0.06)
+
+    # 2. N=1->2 collinear birth opens diagonally without the -19 mVW backward cliff
+    v1 = hook.base_thrust[1] * hook.base_thrust_converter * hook.max_momentum_coefficient
+    st2 = FleetState(
+        time_ms=1000,
+        fleet_angle=0.0,
+        fleet_turn_sign=1.0,
+        ships=[ShipState(1, 0.0, 0.0, 0.0, 0.0, v1, 0.0, 0.0, 0.0, def_time_ms=1000)],
+        next_id=2,
+    )
+    st2 = sim.step(st2, ctrl, hook)
+    st2 = sim.step(st2, TickControl(aim_target_x=400.0, aim_target_y=0.0, add_ships=1), hook)
+    for _ in range(12):
+        st2 = sim.step(st2, ctrl, hook)
+    s_a, s_b = sorted(st2.ships, key=lambda s: s.ship_id)
+    assert abs(s_b.y - s_a.y) > 8.0
+    assert (s_b.x - s_a.x) > -15.0
+
+    # 3. Legacy fallback (ramp_decay=0.0) preserves 2-phase 1.15x catch-up surge
+    legacy_hook = HookConfig(
+        ship_spawn_ramp_decay=0.0,
+        ship_spawn_ramp_ticks=3,
+        ship_spawn_catchup_multiplier=1.15,
+        ship_add_momentum_multiplier=0.20,
+    )
+    st_leg = FleetState(time_ms=1000, fleet_angle=0.0, fleet_turn_sign=1.0, ships=[s.copy() for s in init_5], next_id=6)
+    for _ in range(5):
+        st_leg = sim.step(st_leg, ctrl, legacy_hook)
+    known_l = {s.ship_id for s in st_leg.ships}
+    st_leg = sim.step(st_leg, TickControl(aim_target_x=400.0, aim_target_y=0.0, add_ships=1), legacy_hook)
+    nb_l_id = next(s.ship_id for s in st_leg.ships if s.ship_id not in known_l)
+    leg_vr = []
+    for _ in range(4):
+        nb_l = next(s for s in st_leg.ships if s.ship_id == nb_l_id)
+        settled_l = [s for s in st_leg.ships if s.ship_id != nb_l_id]
+        leg_vr.append(nb_l.vx / (sum(s.vx for s in settled_l) / len(settled_l)))
+        st_leg = sim.step(st_leg, ctrl, legacy_hook)
+    assert leg_vr[2] == pytest.approx(1.15, abs=0.04)

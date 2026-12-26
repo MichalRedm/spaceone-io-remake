@@ -42,7 +42,7 @@ Kinematic calculations and spatial offsets for multi-ship formations.
 
 | File Path | Key Classes / Functions | Responsibilities & Invariants |
 | :--- | :--- | :--- |
-| `Game.Engine/Core/Steering/Flocking.cs` | `Flocking` | Position-based dynamics (PBD) solid-disc relaxation (`Relaxation`) preventing inter-ship penetration and preserving organic swarm layout. |
+| `Game.Engine/Core/Steering/Flocking.cs` | `Flocking` | Velocity-coupled position-based dynamics (PBD) solid-disc relaxation (`Relaxation`) preventing inter-ship penetration, isolating newborn spawns laterally, and preserving organic swarm layout. |
 | `Game.Engine/Core/Steering/FleetMath.cs` | `FleetMath` | Fleet centroid (`FleetCenterNaive`) and average momentum (`FleetMomentum`) vector calculations. |
 
 ---
@@ -188,7 +188,7 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 | `analysis/simulator/components.py` | Swappable `Steering`, `Propulsion`, `BoostSplit`, `Flocking` (`RemakePositionPBD`, `VelocityCoupledXPBD`, `ContinuousSpringDamper`), and `Lifecycle` components. |
 | `analysis/simulator/engine.py` | `FleetSimulator` mirroring exact `World.StepAt` lifecycle order (including 1-tick boost activation quirk). |
 | `analysis/bridge/csharp_runner.py` | Subprocess bridge executing `Game.Engine --dump-default-hook` & `--physics-sim`. |
-| `analysis/bridge/verify_parity.py` | 6-scenario Golden-Trace Parity Gate verifying C# $\leftrightarrow$ Python `< 1e-3` units. |
+| `analysis/bridge/verify_parity.py` | 9-scenario Golden-Trace Parity Gate verifying C# $\leftrightarrow$ Python `< 1e-3` units. |
 | `analysis/metrics/scorecard.py` | Layered scorecard: 1-step innovation AIC/BIC, rollout horizons, Wasserstein RDF/NN/aspect, speed CV, heading std, chatter rate, phase lag, 60 FPS rendered mVW RMSE, and spawn shootback curve error. |
 | `analysis/identification/force_maps.py` | Katz/Lukeman 2D moving-frame anisotropic pairwise force maps. |
 | `analysis/identification/wsindy_flocking.py` | Weak-form sparse regression (`WSINDy` / `STRidge`) for interacting particle flocking laws. |
@@ -197,9 +197,9 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 | `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds, shot cooldowns, abandoned lifetimes, and danger zone decay. |
 | `analysis/experiments/02_movement_models/` | Trajectory tracking (`compare_trajectories.py`, true `dbf` inputs) and model zoo tuner (`model_tuner.py`, default `dbf` inputs & innovation AIC/BIC). |
 | `analysis/experiments/03_flocking_physics/run_flocking_dissection.py` | Semi-implicit Euler residual test, force maps, and WSINDy dissection runner. |
-| `analysis/experiments/03_flocking_physics/run_flocking_benchmark.py` | Layered scorecard comparison of `RemakePositionPBD`, `VelocityCoupledXPBD`, and `ContinuousSpringDamper`. |
-| `analysis/experiments/03_flocking_physics/run_spawn_shootback_analysis.py` | Original newborn velocity ringdown vs. headless C# `Game.Engine` diagnostic. |
-| `analysis/experiments/03_flocking_physics/README.md` | Flocking formation dynamics, spawn shootback findings, and queued follow-up calibration notes. |
+| `analysis/experiments/03_flocking_physics/run_flocking_benchmark.py` | Layered scorecard comparison of `RemakeVelocityCoupled (live)`, `LegacyPositionPBD (coupling=0)`, and `ContinuousSpringDamper`. |
+| `analysis/experiments/03_flocking_physics/run_spawn_shootback_analysis.py` | Original `Cell.cpp` 60 FPS rendered newborn curves (`mVW`) and raw wire curves vs. live and pre-PR-4 C# `Game.Engine`. |
+| `analysis/experiments/03_flocking_physics/README.md` | Flocking formation dynamics, spawn shootback findings, and calibration history. |
 | `analysis/tests/` | Automated `pytest` suite covering lag recovery, unit scaling, simulator invariants, C# parity, metrics/WSINDy, and Digital Twin `.s1rec` validity. |
 | `analysis/verify_codebase_map.py` | Zero-dependency stdlib validator verifying every file path in this atlas exists. |
 
