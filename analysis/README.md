@@ -98,9 +98,9 @@ Extracted from over **3.8M ship frames**, **413k food orbs**, and **112k laser s
 | **10** | $10.00$ | $250.0$ | $403.1$ | $8.483$ |
 | **20** | $9.22$ | $230.5$ | $325.0$ | $7.359$ |
 
-#### Projectile Lifespan & Velocity Benchmarks:
-- **Median Bullet Speed**: $19.31\text{ px/tick}$ ($482.8\text{ px/s}$).
-- **Cruise Ratio**: $v_{\text{bullet}} / v_{\text{ship}} \approx 2.0\times - 2.5\times$.
+#### Projectile Lifespan & Velocity Benchmarks (PR 8):
+- **Bullet Speed Formula**: Exact empirical integer speed $V_{\text{bullet}}(N) = \operatorname{round}(45 \cdot N^{-0.32})\text{ orig px/tick}$ (`Hook.Default.ShotThrust[0..100]`, verified via `analysis/experiments/01_invariants/bullet_speeds/run_bullet_speed_benchmark.py`: multi-packet unbiased RMSE `0.0051 orig px/tick` / `0.0693 mVW/s`, held-out test `41/42` exact integer matches, `0.0 px` upward range jumps).
+- **Cruise Ratio**: $v_{\text{bullet}} / v_{\text{ship}} \approx 2.0\times - 3.12\times$.
 - **Bullet Lifespan ($\tau_{\text{life}}$)**: Sublinear table `Hook.BulletLifeTable[N]` ($N=1: 1560\text{ ms}, N=3: 1840\text{ ms}, N=10: 2240\text{ ms}, N=20: 2640\text{ ms}, N=45: 3040\text{ ms}$), with continuous fallback $\tau = 1985 + 25 \cdot N\text{ ms}$.
 - **Shot Cooldown ($\tau_{\text{cooldown}}$)**: Discrete formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor\text{ ticks}$ ($\tau = K(N) \cdot 40\text{ ms}$), verified across 4,467 cooldown cycles and 36,389 frames (100.00% exact match). ($N=1: 560\text{ ms}, N=3: 640\text{ ms}, N=5,6: 720\text{ ms}, N=10: 880\text{ ms}, N=20: 1240\text{ ms}, N=50: 2320\text{ ms}$).
 
@@ -132,6 +132,7 @@ Physics reconstruction progresses in strict isolated stages using the Hybrid Dua
 
 ### Phase 1: Absolute Invariants (Easiest, Absolute Units) — DONE
 - **Bullet Lifespan & Range**: Calibrated to discrete empirical table `Hook.BulletLifeTable[N]` ($1560\text{ ms} - 3040\text{ ms}$) verified across 27,127 full shots (`analysis/datasets/bullet_lifetime_experiment_results.json`).
+- **Bullet Speeds (PR 8)**: Calibrated to `round(45 * N^-0.32)` orig px/tick (`Hook.CalculateShotThrust`), verified via `run_bullet_speed_benchmark.py` (`0.0051 orig px/tick` multi-packet RMSE, `0.0 px` upward range jump over `N=1..50`).
 - **Cooldown Times**: Calibrated to exact discrete formula $K(N) = 13 + N - \lfloor \frac{N+4}{10} \rfloor\text{ ticks}$ ($\tau = K(N) \cdot 40\text{ ms}$) verified across 4,467 cooldown events (`analysis/datasets/shot_cooldown_experiment_results.json`).
 - **Tick Frequency**: Fixed 25 Hz ($40\text{ ms}$) protocol synchronization.
 
@@ -148,3 +149,4 @@ Physics reconstruction progresses in strict isolated stages using the Hybrid Dua
 ### Phase 4: Viewport, Camera & Visual Pacing — RESOLVED
 - Alive-player camera zoom was verified constant `1.0` in `GameRendering.cpp:394-395` (PR #147), matching the remake's `zoom = 1000`.
 - The Phase 4 `1.20×` velocity/viewport mismatch was resolved in PR 5 by refitting `BaseThrust[1..100]` and restoring unity converters (`BaseThrustConverter = 0.0020032`, `ShotThrustConverter = 0.0013021`).
+- Ship visual sprite scale was calibrated from `3.1`/`2.8`/`2.2` to `2.81` (`28.10 mVW` vs original `Cell.cpp` `28.134 mVW`, `-0.12%`) in PR 8.
