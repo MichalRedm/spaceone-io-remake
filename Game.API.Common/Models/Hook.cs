@@ -86,19 +86,21 @@ namespace Game.API.Common.Models
                     ShotCooldownTimeBotM = 22,
                     ShotCooldownTimeBotB = 1100,
 
-                    // Rescaled by 0.00156 / 0.0013021 (1.198065x) to preserve Remake-unit bullet speed under unity viewport converters.
+                    // Empirical original server bullet velocity law across 17 archived Spaceone.io recordings
+                    // (89,059 fresh bullets + 822 multi-packet tracks): V_bullet(N) = round(45 * N^-0.32) orig px/tick.
+                    // Paired with unity ShotThrustConverter = 0.0013021f and BulletLifeTable[N] for strictly monotonic range.
                     ShotThrust = new[] {
-                        0.000f, // 0 size
-                        49.121f, 40.934f, 36.794f, 34.114f, 32.169f, 30.663f, 29.445f, 28.429f, 27.561f, 26.808f, // 1 - 10 size
-                        26.144f, 25.552f, 25.020f, 24.538f, 24.097f, 23.691f, 23.316f, 22.968f, 22.643f, 22.340f, // 11 - 20 size
-                        22.055f, 21.788f, 21.534f, 21.294f, 21.067f, 20.851f, 20.645f, 20.449f, 20.260f, 20.081f, // 21 - 30 size
-                        19.908f, 19.743f, 19.584f, 19.430f, 19.283f, 19.140f, 19.004f, 18.871f, 18.741f, 18.618f, // 31 - 40 size
-                        18.497f, 18.381f, 18.267f, 18.157f, 18.050f, 17.946f, 17.844f, 17.746f, 17.650f, 17.556f, // 41 - 50 size
-                        17.465f, 17.377f, 17.289f, 17.204f, 17.122f, 17.041f, 16.962f, 16.884f, 16.809f, 16.735f, // 51 - 60 size
-                        16.661f, 16.591f, 16.521f, 16.453f, 16.386f, 16.320f, 16.255f, 16.193f, 16.131f, 16.070f, // 61 - 70 size
-                        16.010f, 15.951f, 15.894f, 15.836f, 15.781f, 15.726f, 15.672f, 15.619f, 15.566f, 15.515f, // 71 - 80 size
-                        15.465f, 15.414f, 15.365f, 15.317f, 15.269f, 15.223f, 15.176f, 15.130f, 15.086f, 15.042f, // 81 - 90 size
-                        14.999f, 14.955f, 14.912f, 14.870f, 14.830f, 14.789f, 14.630f, 14.457f, 14.416f, 14.377f // 91 - 100 size
+                        0.0f, // 0 size
+                        45.0f, 36.0f, 32.0f, 29.0f, 27.0f, 25.0f, 24.0f, 23.0f, 22.0f, 22.0f, // 1 - 10 size
+                        21.0f, 20.0f, 20.0f, 19.0f, 19.0f, 19.0f, 18.0f, 18.0f, 18.0f, 17.0f, // 11 - 20 size
+                        17.0f, 17.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 15.0f, 15.0f, 15.0f, // 21 - 30 size
+                        15.0f, 15.0f, 15.0f, 15.0f, 14.0f, 14.0f, 14.0f, 14.0f, 14.0f, 14.0f, // 31 - 40 size
+                        14.0f, 14.0f, 14.0f, 13.0f, 13.0f, 13.0f, 13.0f, 13.0f, 13.0f, 13.0f, // 41 - 50 size
+                        13.0f, 13.0f, 13.0f, 13.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, // 51 - 60 size
+                        12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, // 61 - 70 size
+                        12.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, // 71 - 80 size
+                        11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, // 81 - 90 size
+                        11.0f, 11.0f, 11.0f, 11.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f  // 91 - 100 size
                     },
                     ShotThrustConverter = 0.0013021f,
 
@@ -417,6 +419,18 @@ namespace Game.API.Common.Models
         {
             int n = System.Math.Max(1, shipCount);
             return (13 + n - (n + 4) / 10) * (StepTime > 0 ? StepTime : 40);
+        }
+
+        /// <summary>
+        /// Returns unscaled projectile speed (<c>orig px/tick</c>) for a fleet of <paramref name="shipCount"/> ships,
+        /// reading <see cref="ShotThrust"/> when available and falling back to <c>max(1, round(45 * N^-0.32))</c>.
+        /// </summary>
+        public float CalculateShotThrust(int shipCount)
+        {
+            int n = System.Math.Max(1, shipCount);
+            if (ShotThrust != null && n < ShotThrust.Length)
+                return ShotThrust[n];
+            return System.MathF.Max(1.0f, System.MathF.Round(45.0f * System.MathF.Pow(n, -0.32f), System.MidpointRounding.AwayFromZero));
         }
 
         /// <summary>

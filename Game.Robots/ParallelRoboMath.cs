@@ -17,7 +17,13 @@ namespace Game.Robots
                 var bulletSpeed = hook.ShotThrust(fleetSize[i]) * 10;
                 var path = targetPosition[i] - fromPosition[i];
                 var pLen = path.Length();
-                var maxD = bulletSpeed * maxTime + boostSpeed * (hook.Hook.BoostDuration / 1000f);
+                if (pLen <= 10.0f)
+                {
+                    vout[i] = fromPosition[i];
+                    continue;
+                }
+                var boostTime = MathF.Min(maxTime, hook.Hook.BoostDuration);
+                var maxD = bulletSpeed * maxTime + boostSpeed * boostTime;
                 vout[i] = fromPosition[i] + path * (1.0f / pLen) * MathF.Min(pLen - 10.0f, maxD);
             }
             return vout;

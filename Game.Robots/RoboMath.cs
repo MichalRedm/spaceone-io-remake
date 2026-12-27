@@ -124,7 +124,9 @@ namespace Game.Robots
             var bulletSpeed = hook.ShotThrust(fleetSize) * 10;
             var path = targetPosition - fromPosition;
             var pLen = path.Length();
-            var maxD = bulletSpeed * maxTime + boostSpeed * (hook.Hook.BoostDuration / 1000f);
+            if (pLen <= 10.0f) return fromPosition;
+            var boostTime = MathF.Min(maxTime, hook.Hook.BoostDuration);
+            var maxD = bulletSpeed * maxTime + boostSpeed * boostTime;
             return fromPosition + path * (1.0f / pLen) * MathF.Min(pLen - 10.0f, maxD);
         }
         public static float ProjectClosestIntersectionDist(HookComputer hook, API.Client.Body bullet, Vector2 start, Vector2 destination, float maxTime, Robot r)

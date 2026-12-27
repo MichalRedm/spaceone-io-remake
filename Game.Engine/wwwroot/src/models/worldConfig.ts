@@ -34,17 +34,12 @@ export interface WorldHookConfig {
 /** Default world constants used before receiving custom server hook updates. */
 export const DEFAULT_HOOK_CONFIG: Readonly<WorldHookConfig> = {
   shotThrust: [
-    0, 49.121, 40.934, 36.794, 34.114, 32.169, 30.663, 29.445, 28.429, 27.561,
-    26.808, 26.144, 25.552, 25.02, 24.538, 24.097, 23.691, 23.316, 22.968,
-    22.643, 22.34, 22.055, 21.788, 21.534, 21.294, 21.067, 20.851, 20.645,
-    20.449, 20.26, 20.081, 19.908, 19.743, 19.584, 19.43, 19.283, 19.14, 19.004,
-    18.871, 18.741, 18.618, 18.497, 18.381, 18.267, 18.157, 18.05, 17.946,
-    17.844, 17.746, 17.65, 17.556, 17.465, 17.377, 17.289, 17.204, 17.122,
-    17.041, 16.962, 16.884, 16.809, 16.735, 16.661, 16.591, 16.521, 16.453,
-    16.386, 16.32, 16.255, 16.193, 16.131, 16.07, 16.01, 15.951, 15.894, 15.836,
-    15.781, 15.726, 15.672, 15.619, 15.566, 15.515, 15.465, 15.414, 15.365,
-    15.317, 15.269, 15.223, 15.176, 15.13, 15.086, 15.042, 14.999, 14.955,
-    14.912, 14.87, 14.83, 14.789, 14.63, 14.457, 14.416, 14.377,
+    0, 45, 36, 32, 29, 27, 25, 24, 23, 22, 22, 21, 20, 20, 19, 19, 19, 18, 18,
+    18, 17, 17, 17, 16, 16, 16, 16, 16, 15, 15, 15, 15, 15, 15, 15, 14, 14, 14,
+    14, 14, 14, 14, 14, 14, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 12, 12,
+    12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 11, 11, 11, 11,
+    11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11,
+    10, 10, 10, 10, 10, 10,
   ],
   bulletLifeTable: [
     0, 1560, 1760, 1840, 1960, 2040, 2160, 2160, 2240, 2280, 2240, 2320, 2400,
@@ -192,23 +187,28 @@ export class WorldConfig {
   public static getShipCountFromSpeed(speed: number): number {
     const table = this.config.shotThrust;
     if (speed <= 0 || !table || table.length <= 1) return 1;
-    const n1Val = table[1] ?? 49.121;
-    let bestIdx = 1;
+    const n1Val = table[1] ?? 45;
+    let tieStart = 1;
+    let tieEnd = 1;
     let bestDiff = Math.abs(speed - n1Val);
     for (let i = 2; i < table.length; i++) {
       const val = table[i];
       if (val === undefined) continue;
       const diff = Math.abs(speed - val);
-      if (diff < bestDiff) {
+      if (diff < bestDiff - 1e-6) {
         bestDiff = diff;
-        bestIdx = i;
+        tieStart = i;
+        tieEnd = i;
+      } else if (Math.abs(diff - bestDiff) <= 1e-6) {
+        tieEnd = i;
       }
     }
-    const lastVal = table[table.length - 1] ?? 14.377;
+    const lastVal = table[table.length - 1] ?? 10;
     if (speed < lastVal) {
-      const estimatedN = Math.round(Math.pow(n1Val / speed, 3.7987));
+      // Exact inverse of V(N) = 45 * N^(-0.32): 1 / 0.32 = 3.125
+      const estimatedN = Math.round(Math.pow(n1Val / speed, 3.125));
       return Math.max(table.length - 1, estimatedN);
     }
-    return bestIdx;
+    return Math.floor((tieStart + tieEnd) / 2);
   }
 }

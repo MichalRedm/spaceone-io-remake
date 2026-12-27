@@ -76,7 +76,7 @@ Kinematic calculations and spatial offsets for multi-ship formations.
 
 | File Path | Key Classes / Enums | Responsibilities & Invariants |
 | :--- | :--- | :--- |
-| `Game.API.Common/Models/Hook.cs` | `Hook` | **The central server configuration and physics tuning hub**. Holds `BaseThrust`, `ShotThrust`, `BaseThrustConverter`, `ShotThrustConverter`, `BulletLifeTable`, `StepTime`, `CalculateShotCooldown`, `CalculateTurnRate`, `CalculateBoostPeak`, `CalculateBoostTurnRate`, `TurnRate`/`TurnRateMulti`/`TurnRateRampHalfN`, `SpeedDip`, boost/split/abandon tuning parameters, `WorldSize`, and game mode switches. |
+| `Game.API.Common/Models/Hook.cs` | `Hook` | **The central server configuration and physics tuning hub**. Holds `BaseThrust`, `ShotThrust`, `BaseThrustConverter`, `ShotThrustConverter`, `BulletLifeTable`, `StepTime`, `CalculateShotCooldown`, `CalculateShotThrust`, `CalculateTurnRate`, `CalculateBoostPeak`, `CalculateBoostTurnRate`, `TurnRate`/`TurnRateMulti`/`TurnRateRampHalfN`, `SpeedDip`, boost/split/abandon tuning parameters, `WorldSize`, and game mode switches. |
 | `Game.API.Common/Models/Sprites.cs` | `Sprites` (enum) | Enumeration of all server/client sprite IDs (`ship_cyan`, `bullet_cyan`, `boom`, `seeker_pickup`, etc.). |
 | `Game.API.Common/Models/Leaderboard.cs` | `Leaderboard`, `Entry` | Leaderboard data contracts and score serializations. |
 | `Game.API.Common/Models/BroadcastEvent.cs` | `BroadcastEvent` | Events broadcast to clients (kills, captures, announcements). |
@@ -194,7 +194,7 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 | `analysis/identification/wsindy_flocking.py` | Weak-form sparse regression (`WSINDy` / `STRidge`) for interacting particle flocking laws. |
 | `analysis/identification/optimizer.py` | Two-stage teacher-forced + rollout parameter optimizer. |
 | `analysis/recorder_bridge/digital_twin.py` | Golden clip miner, OOB-safe Digital Twin `.s1rec` builder (C# or Python), and `ffmpeg` side-by-side / 50%-alpha overlay MP4 comparator. |
-| `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds, shot cooldowns, abandoned lifetimes, and danger zone decay. |
+| `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds (incl. `analysis/experiments/01_invariants/bullet_speeds/run_bullet_speed_benchmark.py`), shot cooldowns, abandoned lifetimes, and danger zone decay. |
 | `analysis/experiments/02_movement_models/` | Trajectory tracking (`compare_trajectories.py`, true `dbf` inputs), model zoo tuner (`model_tuner.py`, default `dbf` inputs & innovation AIC/BIC), `run_movement_benchmark.py` (unbiased `\|dx\|/5` cruise & held-out turning H15 vs. pre-PR-5 legacy), and `run_boost_split_benchmark.py` (split rule comparison, held-out boost rollouts, abandon dispersion/drag, and cooldown floor vs. pre-PR-7 legacy). |
 | `analysis/experiments/03_flocking_physics/run_flocking_dissection.py` | Semi-implicit Euler residual test, force maps, and WSINDy dissection runner. |
 | `analysis/experiments/03_flocking_physics/run_flocking_benchmark.py` | Layered scorecard comparison of `ContinuousSwarm (live PR 6)`, `PR5VelocityCoupledPBD`, `LegacyPositionPBD (coupling=0)`, and `ExperimentalSpringDamper`. |

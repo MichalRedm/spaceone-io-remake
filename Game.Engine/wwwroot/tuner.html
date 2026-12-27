@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -14,7 +14,7 @@
       body {
         background-color: #0b0c10;
         color: #c5c6c7;
-        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
         display: flex;
         height: 100vh;
         overflow: hidden;
@@ -36,7 +36,7 @@
         flex-direction: column;
         height: 100%;
         backdrop-filter: blur(10px);
-        box-shadow: -5px 0 25px rgba(0,0,0,0.5);
+        box-shadow: -5px 0 25px rgba(0, 0, 0, 0.5);
       }
       .header {
         padding: 14px 20px;
@@ -124,7 +124,8 @@
         accent-color: #66fcf1;
         cursor: pointer;
       }
-      select, button {
+      select,
+      button {
         background: #1f2833;
         color: #66fcf1;
         border: 1px solid #45a29e;
@@ -153,7 +154,7 @@
         border: 1px solid #232a3b;
         border-radius: 6px;
         padding: 10px;
-        font-family: 'Consolas', 'Courier New', monospace;
+        font-family: "Consolas", "Courier New", monospace;
         font-size: 11px;
         color: #a8b2d1;
         max-height: 160px;
@@ -177,13 +178,44 @@
       <div class="header">
         <div>
           <h1>Calibration Studio</h1>
-          <div style="font-size: 11px; color: #8892b0; margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+          <div
+            style="
+              font-size: 11px;
+              color: #8892b0;
+              margin-top: 4px;
+              display: flex;
+              align-items: center;
+              gap: 6px;
+            "
+          >
             <span>Zoom:</span>
-            <span id="zoom-val" style="color: #66fcf1; font-family: monospace; font-weight: bold; width: 30px;">1.5x</span>
-            <input type="range" id="zoom-slider" min="0.5" max="3.0" step="0.1" value="1.5" style="width: 80px;" />
+            <span
+              id="zoom-val"
+              style="
+                color: #66fcf1;
+                font-family: monospace;
+                font-weight: bold;
+                width: 30px;
+              "
+              >1.5x</span
+            >
+            <input
+              type="range"
+              id="zoom-slider"
+              min="0.5"
+              max="3.0"
+              step="0.1"
+              value="1.5"
+              style="width: 80px"
+            />
           </div>
         </div>
-        <button id="reset-all-btn" style="width: auto; padding: 5px 10px; font-size: 11px;">Reset Defaults</button>
+        <button
+          id="reset-all-btn"
+          style="width: auto; padding: 5px 10px; font-size: 11px"
+        >
+          Reset Defaults
+        </button>
       </div>
       <div class="tabs">
         <button class="tab-btn active" data-tab="ship-tab">Ship & Boost</button>
@@ -214,16 +246,30 @@
           <div class="control-row">
             <div class="label-row">
               <span>Base Ship Size</span>
-              <span class="val-badge" id="ship-size-val">3.10</span>
+              <span class="val-badge" id="ship-size-val">2.81</span>
             </div>
-            <input type="range" id="ship-size" min="1.0" max="6.0" step="0.05" value="3.1" />
+            <input
+              type="range"
+              id="ship-size"
+              min="1.0"
+              max="6.0"
+              step="0.01"
+              value="2.81"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Ship Angle (Degrees)</span>
               <span class="val-badge" id="ship-angle-val">0°</span>
             </div>
-            <input type="range" id="ship-angle" min="-180" max="180" step="1" value="0" />
+            <input
+              type="range"
+              id="ship-angle"
+              min="-180"
+              max="180"
+              step="1"
+              value="0"
+            />
           </div>
         </div>
 
@@ -232,16 +278,30 @@
           <div class="control-row">
             <div class="label-row">
               <span>Boost Hull Size Ratio</span>
-              <span class="val-badge" id="boost-hull-size-val">3.41</span>
+              <span class="val-badge" id="boost-hull-size-val">2.81</span>
             </div>
-            <input type="range" id="boost-hull-size" min="2.0" max="5.0" step="0.01" value="3.41" />
+            <input
+              type="range"
+              id="boost-hull-size"
+              min="2.0"
+              max="5.0"
+              step="0.01"
+              value="2.81"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Overlay Opacity (Manual Preview)</span>
               <span class="val-badge" id="boost-hull-alpha-val">1.00</span>
             </div>
-            <input type="range" id="boost-hull-alpha" min="0.0" max="1.0" step="0.02" value="1.0" />
+            <input
+              type="range"
+              id="boost-hull-alpha"
+              min="0.0"
+              max="1.0"
+              step="0.02"
+              value="1.0"
+            />
           </div>
         </div>
 
@@ -252,25 +312,48 @@
               <span>Trail Offset X</span>
               <span class="val-badge" id="dash-offset-x-val">-75</span>
             </div>
-            <input type="range" id="dash-offset-x" min="-150" max="-30" step="1" value="-75" />
+            <input
+              type="range"
+              id="dash-offset-x"
+              min="-150"
+              max="-30"
+              step="1"
+              value="-75"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Trail Offset Y</span>
               <span class="val-badge" id="dash-offset-y-val">0</span>
             </div>
-            <input type="range" id="dash-offset-y" min="-40" max="40" step="1" value="0" />
+            <input
+              type="range"
+              id="dash-offset-y"
+              min="-40"
+              max="40"
+              step="1"
+              value="0"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Dash Trail Size</span>
               <span class="val-badge" id="dash-size-val">4.30</span>
             </div>
-            <input type="range" id="dash-size" min="1.0" max="6.0" step="0.05" value="4.30" />
+            <input
+              type="range"
+              id="dash-size"
+              min="1.0"
+              max="6.0"
+              step="0.05"
+              value="4.30"
+            />
           </div>
-          <div class="control-row" style="margin-top: 8px;">
+          <div class="control-row" style="margin-top: 8px">
             <div class="btn-row">
-              <button id="trigger-boost-btn">Trigger Boost Animation (0.5s)</button>
+              <button id="trigger-boost-btn">
+                Trigger Boost Animation (0.5s)
+              </button>
             </div>
           </div>
         </div>
@@ -299,28 +382,56 @@
               <span>Bullet Tip Size</span>
               <span class="val-badge" id="bullet-tip-size-val">2.50</span>
             </div>
-            <input type="range" id="bullet-tip-size" min="1.0" max="5.0" step="0.05" value="2.5" />
+            <input
+              type="range"
+              id="bullet-tip-size"
+              min="1.0"
+              max="5.0"
+              step="0.05"
+              value="2.5"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Laser Trail Offset X</span>
               <span class="val-badge" id="laser-offset-x-val">-80</span>
             </div>
-            <input type="range" id="laser-offset-x" min="-150" max="-30" step="1" value="-80" />
+            <input
+              type="range"
+              id="laser-offset-x"
+              min="-150"
+              max="-30"
+              step="1"
+              value="-80"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Laser Trail Offset Y</span>
               <span class="val-badge" id="laser-offset-y-val">0</span>
             </div>
-            <input type="range" id="laser-offset-y" min="-30" max="30" step="1" value="0" />
+            <input
+              type="range"
+              id="laser-offset-y"
+              min="-30"
+              max="30"
+              step="1"
+              value="0"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Laser Trail Length/Size</span>
               <span class="val-badge" id="laser-trail-size-val">12.50</span>
             </div>
-            <input type="range" id="laser-trail-size" min="5.0" max="25.0" step="0.25" value="12.5" />
+            <input
+              type="range"
+              id="laser-trail-size"
+              min="5.0"
+              max="25.0"
+              step="0.25"
+              value="12.5"
+            />
           </div>
         </div>
 
@@ -331,21 +442,42 @@
               <span>Particle Start Scale</span>
               <span class="val-badge" id="sparkle-scale-start-val">0.30</span>
             </div>
-            <input type="range" id="sparkle-scale-start" min="0.05" max="1.0" step="0.01" value="0.30" />
+            <input
+              type="range"
+              id="sparkle-scale-start"
+              min="0.05"
+              max="1.0"
+              step="0.01"
+              value="0.30"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Emission Frequency (Interval)</span>
               <span class="val-badge" id="sparkle-freq-val">0.050s</span>
             </div>
-            <input type="range" id="sparkle-freq" min="0.005" max="0.1" step="0.005" value="0.05" />
+            <input
+              type="range"
+              id="sparkle-freq"
+              min="0.005"
+              max="0.1"
+              step="0.005"
+              value="0.05"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Particle Lifetime</span>
               <span class="val-badge" id="sparkle-life-val">0.20s</span>
             </div>
-            <input type="range" id="sparkle-life" min="0.05" max="0.6" step="0.01" value="0.20" />
+            <input
+              type="range"
+              id="sparkle-life"
+              min="0.05"
+              max="0.6"
+              step="0.01"
+              value="0.20"
+            />
           </div>
         </div>
       </div>
@@ -373,21 +505,42 @@
               <span>Core Food Size</span>
               <span class="val-badge" id="food-core-size-val">1.20</span>
             </div>
-            <input type="range" id="food-core-size" min="0.4" max="3.0" step="0.05" value="1.2" />
+            <input
+              type="range"
+              id="food-core-size"
+              min="0.4"
+              max="3.0"
+              step="0.05"
+              value="1.2"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Glow Halo Size</span>
               <span class="val-badge" id="food-glow-size-val">6.00</span>
             </div>
-            <input type="range" id="food-glow-size" min="2.0" max="10.0" step="0.1" value="6.0" />
+            <input
+              type="range"
+              id="food-glow-size"
+              min="2.0"
+              max="10.0"
+              step="0.1"
+              value="6.0"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Glow Min/Max Alpha</span>
               <span class="val-badge" id="food-glow-alpha-val">0.4 - 1.0</span>
             </div>
-            <input type="range" id="food-glow-min-alpha" min="0.1" max="0.8" step="0.05" value="0.4" />
+            <input
+              type="range"
+              id="food-glow-min-alpha"
+              min="0.1"
+              max="0.8"
+              step="0.05"
+              value="0.4"
+            />
           </div>
         </div>
       </div>
@@ -415,30 +568,58 @@
               <span>Initial Opacity (Start)</span>
               <span class="val-badge" id="boom-alpha-start-val">1.00</span>
             </div>
-            <input type="range" id="boom-alpha-start" min="0.1" max="1.0" step="0.05" value="1.0" />
+            <input
+              type="range"
+              id="boom-alpha-start"
+              min="0.1"
+              max="1.0"
+              step="0.05"
+              value="1.0"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Final Opacity (End Keyframe)</span>
               <span class="val-badge" id="boom-alpha-end-val">0.50</span>
             </div>
-            <input type="range" id="boom-alpha-end" min="0.0" max="1.0" step="0.05" value="0.50" />
+            <input
+              type="range"
+              id="boom-alpha-end"
+              min="0.0"
+              max="1.0"
+              step="0.05"
+              value="0.50"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Sparkle Particles Count</span>
               <span class="val-badge" id="boom-sparkles-count-val">15</span>
             </div>
-            <input type="range" id="boom-sparkles-count" min="5" max="50" step="1" value="15" />
+            <input
+              type="range"
+              id="boom-sparkles-count"
+              min="5"
+              max="50"
+              step="1"
+              value="15"
+            />
           </div>
           <div class="control-row">
             <div class="label-row">
               <span>Debris Particles Count</span>
               <span class="val-badge" id="boom-debris-count-val">5</span>
             </div>
-            <input type="range" id="boom-debris-count" min="1" max="20" step="1" value="5" />
+            <input
+              type="range"
+              id="boom-debris-count"
+              min="1"
+              max="20"
+              step="1"
+              value="5"
+            />
           </div>
-          <div class="control-row" style="margin-top: 10px;">
+          <div class="control-row" style="margin-top: 10px">
             <div class="btn-row">
               <button id="trigger-boom-btn">Trigger Explosion (Boom)</button>
             </div>
@@ -451,10 +632,11 @@
         <div class="control-group">
           <div class="control-group-title">Generated Config Snippet</div>
           <div class="instructions">
-            Adjust the sliders on any tab. Your calibrated values are reflected in real time in the box below.
+            Adjust the sliders on any tab. Your calibrated values are reflected
+            in real time in the box below.
           </div>
           <div class="export-box" id="export-code"></div>
-          <button id="copy-btn" style="margin-top: 10px;">Copy Config</button>
+          <button id="copy-btn" style="margin-top: 10px">Copy Config</button>
         </div>
       </div>
     </div>

@@ -361,7 +361,7 @@ class FXManager {
     const now = performance.now();
 
     // Ship particle size is 50% to 100% of ship sprite size (matching original ParticleSystem.cpp:38)
-    const baseShipScale = (shipSize / 121.0) * 3.1;
+    const baseShipScale = (shipSize / 121.0) * 2.81;
 
     for (let i = 0; i < count; i++) {
       const sprite = this.getSprite(tex);
