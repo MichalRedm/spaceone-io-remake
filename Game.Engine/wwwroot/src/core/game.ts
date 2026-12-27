@@ -197,16 +197,24 @@ document
     arenaLink.copy();
   });
 
+function getCurrentGameTime(): number {
+  return (
+    performance.now() + (serverTimeOffset !== false ? serverTimeOffset : 0)
+  );
+}
+
 /**
  * Deserializes a FlatBuffers `NetBody` network buffer into a strongly-typed `BodyState` object.
  *
- * @param _cache - Entity cache instance.
+ * @param cache - Entity cache instance.
  * @param body - Raw FlatBuffers NetBody pointer.
+ * @param snapshotTime - Authoritative client time (ms) used to reconcile snapshot error offsets.
  * @returns Deserialized BodyState object, or `null` if body pointer is null.
  */
 function bodyFromServer(
   cache: Cache,
   body: FBGame.Engine.Networking.FlatBuffers.NetBody | null,
+  snapshotTime: number,
 ): BodyState | null {
   if (!body) return null;
   const id = body.id();
@@ -221,6 +229,11 @@ function bodyFromServer(
 
   const existing = cache.getBody(id);
   if (existing) {
+    const prevVisual = interpolator.projectObject(existing, snapshotTime);
+    const prevX = prevVisual.x;
+    const prevY = prevVisual.y;
+    const prevAngle = prevVisual.Angle;
+
     existing.DefinitionTime = body.definitionTime();
     const sz = body.size();
     if (sz !== -1) existing.Size = sz * 5;
@@ -250,6 +263,13 @@ function bodyFromServer(
         );
       }
     }
+    interpolator.reconcileSnapshot(
+      existing,
+      prevX,
+      prevY,
+      prevAngle,
+      snapshotTime,
+    );
     return existing;
   }
 
@@ -453,9 +473,18 @@ connection.onView = (newView) => {
     GameAudio.onPlayerDeath();
   }
 
-  lastOffset = view.time + connection.latency / 2 - performance.now();
-  if (serverTimeOffset === false) serverTimeOffset = lastOffset;
-  serverTimeOffset = 0.95 * serverTimeOffset + 0.05 * lastOffset;
+  lastOffset = view.time - performance.now();
+  if (serverTimeOffset === false) {
+    serverTimeOffset = lastOffset;
+  } else {
+    const offsetDelta = lastOffset - serverTimeOffset;
+    if (Math.abs(offsetDelta) > 250) {
+      serverTimeOffset = lastOffset;
+    } else {
+      serverTimeOffset += offsetDelta * 0.05;
+    }
+  }
+  const snapshotTime = getCurrentGameTime();
 
   const groupsLength = newView.groupsLength();
   const groups: GroupState[] = [];
@@ -469,7 +498,7 @@ connection.onView = (newView) => {
   const updates: BodyState[] = [];
   for (let u = 0; u < updatesLength; u++) {
     const update = newView.updates(u);
-    const parsed = bodyFromServer(cache, update);
+    const parsed = bodyFromServer(cache, update, snapshotTime);
     if (parsed) updates.push(parsed);
   }
 
@@ -537,7 +566,7 @@ connection.onView = (newView) => {
     worldSize,
   );
 
-  cache.update(updates, deletes, groups, groupDeletes, gameTime, fleetID);
+  cache.update(updates, deletes, groups, groupDeletes, snapshotTime, fleetID);
   overlay.update(newView.customData());
 
   const livePlayerCount = newView.playerCount();
@@ -565,7 +594,8 @@ connection.onView = (newView) => {
     cooldown.hide();
   }
 
-  view.camera = bodyFromServer(cache, newView.camera()) ?? undefined;
+  view.camera =
+    bodyFromServer(cache, newView.camera(), snapshotTime) ?? undefined;
 
   if (spawnOnView) {
     spawnOnView = false;
@@ -889,8 +919,7 @@ let lastDangerZoneState: boolean | null = null;
 app.ticker.add(() => {
   window.Game.isBackgrounded = false;
   const _latency = connection.minLatency || 0;
-  gameTime =
-    performance.now() + (serverTimeOffset !== false ? serverTimeOffset : 0);
+  gameTime = getCurrentGameTime();
   frameCounter++;
 
   const ownGroup = cache.getGroup(fleetID);
@@ -916,8 +945,14 @@ app.ticker.add(() => {
 
   if (view && view.camera) {
     const positionA = interpolator.projectObject(view.camera, gameTime);
-    position.x = positionA.x * (1 - cameraDrag) + lastCamera.x * cameraDrag;
-    position.y = positionA.y * (1 - cameraDrag) + lastCamera.y * cameraDrag;
+    const frameDtMs = Math.min(100, Math.max(0, app.ticker.deltaMS));
+    const effectiveCameraDrag = Math.pow(cameraDrag, frameDtMs / (1000 / 60));
+    position.x =
+      positionA.x * (1 - effectiveCameraDrag) +
+      lastCamera.x * effectiveCameraDrag;
+    position.y =
+      positionA.y * (1 - effectiveCameraDrag) +
+      lastCamera.y * effectiveCameraDrag;
 
     lastCamera.x = position.x;
     lastCamera.y = position.y;
