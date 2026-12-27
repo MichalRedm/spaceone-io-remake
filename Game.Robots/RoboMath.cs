@@ -23,10 +23,10 @@ namespace Game.Robots
             long ms
         )
         {
-            var speed = hookComputer.ShipThrust(fleetSize);
+            var speed = hookComputer.ShipThrust(fleetSize) * hookComputer.Hook.MaxMomentumCoefficient;
             var dir = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
             momentum = dir * speed;
-            position += momentum * (ms / 1000f);
+            position += momentum * Math.Max(0L, ms);
 
             return position;
         }

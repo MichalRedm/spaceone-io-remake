@@ -28,30 +28,25 @@ namespace Game.Robots.Behaviors
 
                 if (Robot?.SensorFleets?.MyFleet?.Ships != null)
                 {
+                    int fleetSize = Robot.SensorFleets.MyFleet.Ships.Count;
+                    int boostMs = Math.Max(0, Math.Min(Robot.HookComputer.Hook.BoostDuration, LookAheadMS));
                     for (var i = 0; i < steps; i++)
                     {
+                        float angle = ring.Angle(i);
                         var momentum = Robot.SensorFleets.MyFleet.Momentum;
                         var position = RoboMath.ShipThrustProjection(Robot.HookComputer,
                             Robot.Position,
                             ref momentum,
-                            Robot.SensorFleets.MyFleet.Ships.Count,
-                            ring.Angle(i),
+                            fleetSize,
+                            angle,
                             LookAheadMS
                         );
-                        float momLen = momentum.Length();
-                        var momentumBoost = momLen > 0.0001f
-                            ? (momentum / momLen) * Robot.HookComputer.BoostPeakSpeed(Robot.SensorFleets.MyFleet.Ships.Count)
-                            : Vector2.Zero;
-                        var positionBoost = RoboMath.ShipThrustProjection(Robot.HookComputer,
-                            position,
-                            ref momentumBoost,
-                            Robot.SensorFleets.MyFleet.Ships.Count,
-                            ring.Angle(i),
-                            Math.Min(Robot.HookComputer.Hook.BoostDuration, LookAheadMS)
-                        );
+                        var boostDir = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
+                        var momentumBoost = boostDir * Robot.HookComputer.BoostPeakSpeed(fleetSize);
+                        var positionBoost = Robot.Position + momentumBoost * boostMs;
 
-                        ring.Weights[i] = ScoreAngle(ring.Angle(i), position, momentum);
-                        ring.WeightsBoost[i] = ScoreAngle(ring.Angle(i), positionBoost, momentumBoost);
+                        ring.Weights[i] = ScoreAngle(angle, position, momentum);
+                        ring.WeightsBoost[i] = ScoreAngle(angle, positionBoost, momentumBoost);
                     }
                 }
 
