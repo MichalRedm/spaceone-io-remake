@@ -69,9 +69,7 @@ export interface BodyState {
   previous?: BodyState | false;
   /** Residual position error (World units) captured when a new snapshot arrives. */
   errorOffset?: { x: number; y: number };
-  /** Residual shortest-arc angular error (radians) captured when a new snapshot arrives. */
-  errorAngle?: number;
-  /** Authoritative timestamp (ms) when `errorOffset`/`errorAngle` was recorded. */
+  /** Authoritative timestamp (ms) when `errorOffset` was recorded. */
   errorStartTime?: number;
   /** Visual controller responsible for display list management. */
   renderer?: RenderedObject | Ship | Bullet | Tile;

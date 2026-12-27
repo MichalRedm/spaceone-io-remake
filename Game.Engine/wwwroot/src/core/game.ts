@@ -233,7 +233,6 @@ function bodyFromServer(
     const prevVisual = interpolator.projectObject(existing, snapshotTime);
     const prevX = prevVisual.x;
     const prevY = prevVisual.y;
-    const prevAngle = prevVisual.Angle;
 
     existing.DefinitionTime = body.definitionTime();
     const sz = body.size();
@@ -264,13 +263,7 @@ function bodyFromServer(
         );
       }
     }
-    interpolator.reconcileSnapshot(
-      existing,
-      prevX,
-      prevY,
-      prevAngle,
-      snapshotTime,
-    );
+    interpolator.reconcileSnapshot(existing, prevX, prevY, snapshotTime);
     return existing;
   }
 

@@ -17,8 +17,6 @@ import { Vector2 } from "../math/vector2";
 export const INTERPOLATOR_CONSTANTS = {
   /** Exponential decay time constant (ms) for positional reconciliation error. */
   POSITION_ERROR_TAU_MS: 55,
-  /** Exponential decay time constant (ms) for angular reconciliation error. */
-  ANGLE_ERROR_TAU_MS: 40,
   /** Maximum positional discrepancy (World units) to smooth; larger jumps snap immediately. */
   MAX_SMOOTH_ERROR_DISTANCE: 250,
   /** Cutoff duration (ms) beyond ~8 time constants where decay is negligible. */
@@ -67,9 +65,7 @@ export interface InterpolableObject {
     | false;
   /** Residual position error (World units) captured when a new snapshot arrives. */
   errorOffset?: { x: number; y: number };
-  /** Residual shortest-arc angular error (radians) captured when a new snapshot arrives. */
-  errorAngle?: number;
-  /** Authoritative timestamp (ms) when `errorOffset`/`errorAngle` was recorded. */
+  /** Authoritative timestamp (ms) when `errorOffset` was recorded. */
   errorStartTime?: number;
 }
 
@@ -143,7 +139,7 @@ export class Interpolator {
 
     let posX = rawX;
     let posY = rawY;
-    let angle = rawAngle;
+    const angle = rawAngle;
 
     if (object.errorStartTime !== undefined) {
       const elapsed = Math.max(0, time - object.errorStartTime);
@@ -157,12 +153,6 @@ export class Interpolator {
           );
           posX += object.errorOffset.x * posDecay;
           posY += object.errorOffset.y * posDecay;
-        }
-        if (object.errorAngle) {
-          const angleDecay = Math.exp(
-            -elapsed / INTERPOLATOR_CONSTANTS.ANGLE_ERROR_TAU_MS,
-          );
-          angle += object.errorAngle * angleDecay;
         }
       }
     }
@@ -187,28 +177,24 @@ export class Interpolator {
   }
 
   /**
-   * Records the positional and angular reconciliation offset between an entity's previous visual
-   * state and its newly updated raw kinematic projection so sudden velocity/heading changes
-   * decay smoothly instead of teleporting.
+   * Records the positional reconciliation offset between an entity's previous visual
+   * state and its newly updated raw kinematic projection so sudden velocity changes
+   * decay smoothly instead of teleporting. Rotation is intentionally not smoothed.
    *
    * @param object - Kinematic entity whose server snapshot fields have already been updated.
    * @param prevX - Previous visual X coordinate in World units before the snapshot update.
    * @param prevY - Previous visual Y coordinate in World units before the snapshot update.
-   * @param prevAngle - Previous visual heading angle in radians before the snapshot update.
    * @param time - Authoritative client time (ms) at snapshot application.
    */
   reconcileSnapshot(
     object: InterpolableObject,
     prevX: number,
     prevY: number,
-    prevAngle: number,
     time: number,
   ): void {
     const timeShift = time - object.DefinitionTime;
     const newRawX = object.OriginalPosition.x + timeShift * object.Momentum.x;
     const newRawY = object.OriginalPosition.y + timeShift * object.Momentum.y;
-    const newRawAngle =
-      object.OriginalAngle + timeShift * object.AngularVelocity;
 
     const errX = prevX - newRawX;
     const errY = prevY - newRawY;
@@ -225,7 +211,6 @@ export class Interpolator {
       object.errorOffset.y = 0;
     }
 
-    object.errorAngle = this.shortAngleDist(newRawAngle, prevAngle);
     object.errorStartTime = time;
   }
 }
