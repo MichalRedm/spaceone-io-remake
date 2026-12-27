@@ -79,7 +79,8 @@ pixiAny.tilemap = pixiAny.tilemap || pixi_tilemap;
 const size = { width: 1000, height: 500 };
 const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
 let zoom = 1000;
-const cameraDrag = 0.7;
+/** Original Spaceone.io SolveCamera() per-60Hz-frame EMA drag (2/3 -> 33.3 ms lag at 60 Hz). */
+const cameraDrag = 2 / 3;
 
 PIXI.settings.SCALE_MODE = PIXI.SCALE_MODES.LINEAR;
 const app = new PIXI.Application(<any>{
@@ -915,6 +916,52 @@ const mouseWorldPos = new Vector2(0, 0);
 let currentFleetSize = -1;
 let lastDangerZoneState: boolean | null = null;
 
+const cameraMedianXs: number[] = [];
+const cameraMedianYs: number[] = [];
+
+/**
+ * Computes the per-axis median world position of the given fleet's rendered ships,
+ * matching original Spaceone.io's `SolveCamera()` behavior so trailing outliers
+ * do not pull the camera backward.
+ *
+ * @param ships - Fleet ship visual controllers.
+ * @param time - Authoritative client render time in milliseconds.
+ * @returns Median world position, or `null` if no ships have a body snapshot.
+ */
+function computeFleetMedianPosition(
+  ships: ReadonlyArray<{ body?: BodyState | null }>,
+  time: number,
+): { x: number; y: number } | null {
+  cameraMedianXs.length = 0;
+  cameraMedianYs.length = 0;
+
+  for (let i = 0; i < ships.length; i++) {
+    const body = ships[i]?.body;
+    if (!body) continue;
+    const projected = interpolator.projectObject(body, time);
+    cameraMedianXs.push(projected.x);
+    cameraMedianYs.push(projected.y);
+  }
+
+  const count = cameraMedianXs.length;
+  if (count === 0) return null;
+  if (count === 1) {
+    return { x: cameraMedianXs[0]!, y: cameraMedianYs[0]! };
+  }
+
+  cameraMedianXs.sort((a, b) => a - b);
+  cameraMedianYs.sort((a, b) => a - b);
+
+  const mid = count >> 1;
+  if (count % 2 === 1) {
+    return { x: cameraMedianXs[mid]!, y: cameraMedianYs[mid]! };
+  }
+  return {
+    x: 0.5 * (cameraMedianXs[mid - 1]! + cameraMedianXs[mid]!),
+    y: 0.5 * (cameraMedianYs[mid - 1]! + cameraMedianYs[mid]!),
+  };
+}
+
 // Game Loop
 app.ticker.add(() => {
   window.Game.isBackgrounded = false;
@@ -943,8 +990,15 @@ app.ticker.add(() => {
 
   const position = currentCameraPosition;
 
-  if (view && view.camera) {
-    const positionA = interpolator.projectObject(view.camera, gameTime);
+  const fleetShips = ownGroup?.renderer?.ships;
+  const fleetTarget =
+    fleetShips && fleetShips.length > 0
+      ? computeFleetMedianPosition(fleetShips, gameTime)
+      : null;
+
+  if (fleetTarget || (view && view.camera)) {
+    const positionA =
+      fleetTarget ?? interpolator.projectObject(view!.camera!, gameTime);
     const frameDtMs = Math.min(100, Math.max(0, app.ticker.deltaMS));
     const effectiveCameraDrag = Math.pow(cameraDrag, frameDtMs / (1000 / 60));
     position.x =
