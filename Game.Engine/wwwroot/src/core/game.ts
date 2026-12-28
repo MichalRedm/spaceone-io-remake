@@ -876,6 +876,7 @@ const sizeCanvas = () => {
   minimap.size(size);
   app.renderer.resize(width, height);
   container.scale.set(width / zoom, width / zoom);
+  Controls.invalidateCanvasRect();
 };
 
 sizeCanvas();
