@@ -5,7 +5,7 @@
 
 import { CustomContainer } from "./customContainer";
 import { Interpolator } from "./interpolator";
-import { Cache, GroupState, BodyState } from "../models/cache";
+import { Cache } from "../models/cache";
 import { FX } from "../models/fx";
 import { setParticleFrameTime } from "../models/groupParticle";
 import type { Camera } from "./camera";
@@ -53,32 +53,15 @@ export class Renderer {
   ): void {
     const frameNow = performance.now();
     setParticleFrameTime(frameNow);
-    FX.update();
+    FX.update(frameNow);
 
-    const cam = this.camera;
-
-    cache.foreach((body: BodyState) => {
-      if (body.renderer) {
-        body.renderer.preRender(
-          currentTime,
-          interpolator,
-          fleetID,
-          cam,
-          frameNow,
-        );
-      }
-    }, this);
-
-    cache.foreachGroup((group: GroupState) => {
-      if (group.renderer) {
-        group.renderer.preRender(
-          currentTime,
-          interpolator,
-          fleetID,
-          isSpectating,
-          cam,
-        );
-      }
-    }, this);
+    cache.preRenderAll(
+      currentTime,
+      interpolator,
+      fleetID,
+      isSpectating,
+      this.camera,
+      frameNow,
+    );
   }
 }

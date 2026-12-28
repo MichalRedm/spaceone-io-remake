@@ -17,7 +17,10 @@ import { Flag } from "./flag";
 import { CustomContainer } from "../rendering/customContainer";
 import { FX } from "./fx";
 import { GameAudio } from "../audio/gameAudio";
+import { pruneStaticState } from "./spriteAnimator";
 import type { Vector2 } from "../math/vector2";
+import type { Camera } from "../rendering/camera";
+import type { Interpolator } from "../rendering/interpolator";
 
 /**
  * State representing a logical grouping of entities (e.g. a player fleet).
@@ -71,6 +74,8 @@ export interface BodyState {
   errorOffset?: { x: number; y: number };
   /** Authoritative timestamp (ms) when `errorOffset` was recorded. */
   errorStartTime?: number;
+  /** Authoritative timestamp matching the cached `projectedPoint`. */
+  lastProjectedTime?: number;
   /** Visual controller responsible for display list management. */
   renderer?: RenderedObject | Ship | Bullet | Tile;
   /** Parent group state reference. */
@@ -86,6 +91,8 @@ export interface BodyState {
  */
 export class Cache {
   container: CustomContainer;
+  /** Optional active camera used to cull off-screen transient FX explosions. */
+  camera?: Camera;
   bodies: Record<string, BodyState>;
   groups: Record<string, GroupState>;
   private bodiesMap: Map<number, BodyState>;
@@ -94,6 +101,19 @@ export class Cache {
   private sortedGroups: GroupState[];
   private groupsDirty: boolean;
   private defaultGroup: GroupState;
+  private _boomPositions: Array<{ x: number; y: number }> = [];
+  private _foodDeletePositions: Array<{ x: number; y: number }> = [];
+  private _earlyBulletDeletePositions: Array<{ x: number; y: number }> = [];
+  private _newVolleys = new Map<
+    number,
+    { sumX: number; sumY: number; count: number }
+  >();
+  private _resolvedVolleys: Array<{
+    vx: number;
+    vy: number;
+    count: number;
+    isOwn: boolean;
+  }> = [];
   static count = 0;
 
   /**
@@ -201,13 +221,19 @@ export class Cache {
     myFleetID: number,
   ): void {
     let i = 0;
-    const boomPositions: Array<{ x: number; y: number }> = [];
-    const foodDeletePositions: Array<{ x: number; y: number }> = [];
-    const earlyBulletDeletePositions: Array<{ x: number; y: number }> = [];
-    const newVolleys = new Map<
-      number,
-      { sumX: number; sumY: number; count: number }
-    >();
+    const snapshotNow = performance.now();
+    pruneStaticState(snapshotNow);
+
+    const boomPositions = this._boomPositions;
+    const foodDeletePositions = this._foodDeletePositions;
+    const earlyBulletDeletePositions = this._earlyBulletDeletePositions;
+    const newVolleys = this._newVolleys;
+    const resolvedVolleys = this._resolvedVolleys;
+    boomPositions.length = 0;
+    foodDeletePositions.length = 0;
+    earlyBulletDeletePositions.length = 0;
+    newVolleys.clear();
+    resolvedVolleys.length = 0;
 
     // delete objects that should no longer exist
     for (i = 0; i < deletes.length; i++) {
@@ -232,8 +258,10 @@ export class Cache {
         const y = pos?.y ?? 0;
 
         if (spriteStr.startsWith("fish")) {
-          const color = spriteStr.split("_")[1] || "cyan";
-          FX.spawnFoodExplosion(color, x, y);
+          if (!this.camera || this.camera.isWorldPointInView(x, y, 450)) {
+            const color = spriteStr.split("_")[1] || "cyan";
+            FX.spawnFoodExplosion(color, x, y);
+          }
           if (GameAudio.isWithinArena(x, y)) {
             foodDeletePositions.push({ x, y });
           }
@@ -241,15 +269,16 @@ export class Cache {
           spriteStr.startsWith("bullet") ||
           spriteStr.startsWith("laser")
         ) {
-          const now = performance.now();
-          const spawnTime = renderer?.spawnTime ?? now;
+          const spawnTime = renderer?.spawnTime ?? snapshotNow;
           const lifetime = renderer?.bulletLifetime ?? 1840;
-          const age = now - spawnTime;
+          const age = snapshotNow - spawnTime;
           // Only explode if destroyed early by collision (before natural fade-out)
           if (age < lifetime - 100) {
-            const parts = spriteStr.split("_");
-            const color = parts.length > 1 ? parts[1] : "cyan";
-            FX.spawnBulletExplosion(color, x, y);
+            if (!this.camera || this.camera.isWorldPointInView(x, y, 450)) {
+              const parts = spriteStr.split("_");
+              const color = parts.length > 1 ? parts[1] : "cyan";
+              FX.spawnBulletExplosion(color, x, y);
+            }
             earlyBulletDeletePositions.push({ x, y });
           }
         }
@@ -311,15 +340,20 @@ export class Cache {
         update.group = group;
         update.zIndex = group ? group.ZIndex || 0 : 0;
 
-        const spriteStr = String(update.Sprite || "");
-        const isFlag =
-          spriteStr.startsWith("ctf_flag") || spriteStr.includes("flag");
-        if (isFlag && !(update.renderer instanceof Flag)) {
-          if (update.renderer) update.renderer.destroy();
-          update.renderer = new Flag(this.container, this);
+        const renderer = update.renderer as RenderedObject | undefined;
+        if (
+          renderer &&
+          update.Sprite !== renderer.currentSpriteName &&
+          !(renderer instanceof Flag)
+        ) {
+          const spriteStr = String(update.Sprite || "");
+          if (spriteStr.startsWith("ctf_flag") || spriteStr.includes("flag")) {
+            renderer.destroy();
+            update.renderer = new Flag(this.container, this);
+          }
         }
 
-        if (update.renderer) update.renderer.update(update);
+        if (update.renderer) update.renderer.update(update, snapshotNow);
         continue;
       }
 
@@ -369,7 +403,7 @@ export class Cache {
         update.zIndex = 0;
         if (group) update.zIndex = group.ZIndex || 0;
 
-        if (update.renderer) update.renderer.update(update);
+        if (update.renderer) update.renderer.update(update, snapshotNow);
       }
 
       if (!existing) {
@@ -425,7 +459,12 @@ export class Cache {
           const color = colors[update.Mode] || "cyan";
           const boomX = update.OriginalPosition?.x ?? 0;
           const boomY = update.OriginalPosition?.y ?? 0;
-          FX.spawnShipExplosion(color, boomX, boomY, update.Size || 50);
+          if (
+            !this.camera ||
+            this.camera.isWorldPointInView(boomX, boomY, 450)
+          ) {
+            FX.spawnShipExplosion(color, boomX, boomY, update.Size || 50);
+          }
           boomPositions.push({ x: boomX, y: boomY });
           GameAudio.onShipExplode(boomX, boomY, update.Size || 50);
         } else {
@@ -458,7 +497,7 @@ export class Cache {
           update.zIndex = 0;
           if (group) update.zIndex = group.ZIndex || 0;
 
-          if (update.renderer) update.renderer.update(update);
+          if (update.renderer) update.renderer.update(update, snapshotNow);
         }
 
         Cache.count++;
@@ -536,12 +575,6 @@ export class Cache {
     // Emit one deduplicated laser sound per volley group, prioritizing own fleet shots first
     if (newVolleys.size > 0) {
       const OWN_PROXIMITY_SQ = 220 * 220;
-      const resolvedVolleys: Array<{
-        vx: number;
-        vy: number;
-        count: number;
-        isOwn: boolean;
-      }> = [];
       for (const volley of newVolleys.values()) {
         const vx = volley.sumX / volley.count;
         const vy = volley.sumY / volley.count;
@@ -572,6 +605,83 @@ export class Cache {
     }
 
     GameAudio.onSnapshotComplete();
+  }
+
+  /**
+   * Executes the per-frame pre-render pass across all active bodies and groups
+   * using direct loops (zero closure allocations and zero `.call()` dispatches).
+   */
+  preRenderAll(
+    currentTime: number,
+    interpolator: Interpolator,
+    fleetID: number,
+    isSpectating: boolean,
+    camera: Camera | undefined,
+    frameNow: number,
+  ): void {
+    if (this.groupsDirty) {
+      this.sortGroups();
+    }
+
+    const group0Bodies = this.bodiesByGroup.get(0);
+    if (group0Bodies) {
+      for (const body of group0Bodies) {
+        if (body.renderer) {
+          body.renderer.preRender(
+            currentTime,
+            interpolator,
+            fleetID,
+            camera,
+            frameNow,
+          );
+        }
+      }
+    }
+
+    const sortedGroups = this.sortedGroups;
+    for (let i = 0; i < sortedGroups.length; i++) {
+      const group = sortedGroups[i];
+      if (!group) continue;
+      if (group.ID !== 0) {
+        const bodiesInGroup = this.bodiesByGroup.get(group.ID);
+        if (bodiesInGroup) {
+          for (const body of bodiesInGroup) {
+            if (body.renderer) {
+              body.renderer.preRender(
+                currentTime,
+                interpolator,
+                fleetID,
+                camera,
+                frameNow,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    if (this.defaultGroup.renderer) {
+      this.defaultGroup.renderer.preRender(
+        currentTime,
+        interpolator,
+        fleetID,
+        isSpectating,
+        camera,
+      );
+    }
+
+    for (let i = 0; i < sortedGroups.length; i++) {
+      const group = sortedGroups[i];
+      if (group?.renderer) {
+        group.renderer.preRender(
+          currentTime,
+          interpolator,
+          fleetID,
+          isSpectating,
+          camera,
+        );
+      }
+    }
   }
 
   /**
