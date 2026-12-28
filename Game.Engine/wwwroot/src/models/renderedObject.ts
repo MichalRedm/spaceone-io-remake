@@ -70,6 +70,7 @@ export interface CustomSpriteLayer extends PIXI.Sprite {
   baseRotation?: number;
   zOrder?: number;
   animType?: LayerAnimType;
+  isOneShotAnim?: boolean;
 }
 
 /**

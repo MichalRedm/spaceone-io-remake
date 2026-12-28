@@ -29,6 +29,23 @@ import { GroupParticle } from "./groupParticle";
 import type { RenderedObject } from "./renderedObject";
 import { resolveLayerAnimType } from "./spriteAnimator";
 
+/** Fast discriminant enum for particle emitter update logic, avoiding per-frame string checks. */
+export enum EmitterAnimType {
+  Other = 0,
+  Boost = 1,
+  Bullet = 2,
+}
+
+const MAX_EMITTER_POOL_PER_KEY = 200;
+
+interface ExtendedEmitter extends particles.Emitter {
+  renderedObject?: RenderedObject | null;
+  textureName?: string;
+  textureDefinition?: TextureDefinition;
+  emitterAnimType?: EmitterAnimType;
+  _poolKey?: string;
+}
+
 // ---------------------------------------------------------------------------
 // TextureLoader
 // ---------------------------------------------------------------------------
@@ -48,6 +65,7 @@ export class TextureLoader {
     Record<string, unknown> | null
   >();
   private readonly _hasEmitterLayersCache = new Map<string, boolean>();
+  private readonly _emitterPool = new Map<string, ExtendedEmitter[]>();
 
   /**
    * Constructs a TextureLoader service bound to theme rules.
@@ -328,6 +346,9 @@ export class TextureLoader {
     layer.animType = resolveLayerAnimType(
       String(textureDefinition.file || "").toLowerCase(),
     );
+    layer.isOneShotAnim = Boolean(
+      textureDefinition.animated && !textureDefinition.loop,
+    );
 
     // Rotation
     let rot = Math.PI / 2;
@@ -368,9 +389,14 @@ export class TextureLoader {
   }
 
   /**
-   * Builds a `particles.Emitter` for `textureName` and attaches it to
-   * the owning `RenderedObject`. Returns `null` if the definition is not
-   * an emitter or the particle texture cannot be resolved.
+   * Acquires a pooled or newly initialized `particles.Emitter` for `textureName`
+   * and attaches it to the owning `RenderedObject`.
+   *
+   * @remarks
+   * Routes `SCREEN`-blended emitters using the shared `particles.png` base texture
+   * into `container.particleContainer` (GPU-batched, bypassing `pixi-layers`).
+   * Assigns `particleConstructor = GroupParticle` *before* calling `init()` so
+   * `pixi-particles` only initializes once per emitter.
    */
   buildEmitter(
     textureName: string,
@@ -388,25 +414,99 @@ export class TextureLoader {
     if (!particleTextures || !particleTextures.length) return null;
 
     let emitterConfig: unknown = textureDefinition.emitter;
+    let emitterKeyName = "";
     if (typeof emitterConfig === "string") {
+      emitterKeyName = emitterConfig;
       emitterConfig = (emittersJson as Record<string, unknown>)[emitterConfig];
     }
     if (!emitterConfig) return null;
 
-    const emitterLayer = new particles.Emitter(
-      container.emitterContainer,
-      particleTextures,
-      emitterConfig as particles.OldEmitterConfig,
-    );
-    emitterLayer.emit = true;
-    (emitterLayer as unknown as Record<string, unknown>).renderedObject = owner;
-    emitterLayer.particleConstructor = GroupParticle;
-    (emitterLayer as unknown as Record<string, unknown>).textureName =
-      textureName;
-    (emitterLayer as unknown as Record<string, unknown>).textureDefinition =
-      textureDefinition;
+    const cfgObj = emitterConfig as particles.OldEmitterConfig;
+    const emitterBaseTex = particleTextures[0]?.baseTexture ?? null;
+    const particleContainer = container.particleContainer;
+    const particleContainerBaseTex =
+      particleContainer && particleContainer.children.length > 0
+        ? (particleContainer.children[0] as PIXI.Sprite).texture?.baseTexture
+        : null;
+    const canUseParticleContainer =
+      Boolean(particleContainer) &&
+      cfgObj.blendMode === "screen" &&
+      emitterBaseTex !== null &&
+      (particleContainerBaseTex === null ||
+        particleContainerBaseTex === emitterBaseTex);
 
-    return emitterLayer;
+    const targetParent: PIXI.Container = canUseParticleContainer
+      ? particleContainer!
+      : (container.fxContainer ?? container.emitterContainer);
+
+    const poolKey = textureName;
+    const bucket = this._emitterPool.get(poolKey);
+    let emitterLayer: ExtendedEmitter | undefined;
+    if (bucket && bucket.length > 0) {
+      emitterLayer = bucket.pop();
+    }
+
+    const animType = emitterKeyName.startsWith("boost")
+      ? EmitterAnimType.Boost
+      : emitterKeyName.startsWith("bullet") ||
+          emitterKeyName.startsWith("laser")
+        ? EmitterAnimType.Bullet
+        : EmitterAnimType.Other;
+
+    if (emitterLayer) {
+      if (emitterLayer.parent !== targetParent) {
+        emitterLayer.parent = targetParent;
+      }
+      emitterLayer.renderedObject = owner;
+      emitterLayer.emitterAnimType = animType;
+      (emitterLayer as unknown as { _spawnTimer?: number })._spawnTimer = 0;
+      emitterLayer.emit = true;
+      emitterLayer.resetPositionTracking();
+      return emitterLayer;
+    }
+
+    // Construct without config, set particleConstructor first, then call init() ONCE
+    // to avoid pixi-particles running Emitter.init() twice.
+    const EmitterCtor = particles.Emitter as unknown as new (
+      parent: PIXI.Container,
+    ) => particles.Emitter;
+    const created = new EmitterCtor(targetParent) as ExtendedEmitter;
+    created.particleConstructor = GroupParticle;
+    created.renderedObject = owner;
+    created.textureName = textureName;
+    created.textureDefinition = textureDefinition;
+    created.emitterAnimType = animType;
+    created._poolKey = poolKey;
+    created.init(particleTextures, cfgObj);
+    created.emit = true;
+
+    return created;
+  }
+
+  /**
+   * Returns an emitter to the bounded per-key pool (or destroys it if the pool is full).
+   */
+  releaseEmitter(emitter: particles.Emitter): void {
+    const ext = emitter as ExtendedEmitter;
+    ext.cleanup();
+    ext.emit = false;
+    ext.renderedObject = null;
+
+    const poolKey = ext._poolKey;
+    if (!poolKey) {
+      ext.destroy();
+      return;
+    }
+    let bucket = this._emitterPool.get(poolKey);
+    if (!bucket) {
+      bucket = [];
+      this._emitterPool.set(poolKey, bucket);
+    }
+    if (bucket.length < MAX_EMITTER_POOL_PER_KEY) {
+      bucket.push(ext);
+    } else {
+      ext.destroy();
+    }
   }
 
   /**
