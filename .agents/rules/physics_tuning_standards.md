@@ -6,6 +6,7 @@
 
 ## 1. Core Principles & Stack
 - **Ground Truth Integrity**: Never alter the raw recording datasets in `reference/space1-original/recordings/` or `reference/space1-original/server-ansible/record/playback/`.
+- **Compiled WASM Over `wasm-src` C++**: While `reference/space1-original/client/wasm-src/` is useful for understanding original architecture, it may lag behind the final production release. Treat the **compiled WASM (`reference/space1-original/client/wasm/spaceone.io_wasm.{js,wasm}`) and archived/rendered gameplay recordings** as the ultimate source of truth.
 - **Single Source of Truth for Binary Parsing & `Hook.Default`**:
   - Reuse `tools.recorder.original_format` via `analysis/core/` instead of duplicating binary readers.
   - Load `Hook.Default` directly from the compiled C# binary (`CSharpPhysicsBridge.dump_default_hook()` / `Game.Engine --dump-default-hook`).

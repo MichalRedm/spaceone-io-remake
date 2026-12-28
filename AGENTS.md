@@ -74,6 +74,7 @@ Always run these commands from their respective working directories:
 
 - **Always**:
   - Consult the *Mandatory Rule Routing Matrix* before writing or modifying code.
+  - Treat the **compiled original WASM (`reference/space1-original/client/wasm/spaceone.io_wasm.{js,wasm}`) and rendered/archived recordings** as the ultimate source of truth for original Spaceone.io behavior. The C++ source in `reference/space1-original/client/wasm-src/` is a valuable reference, but it may not reflect the latest compiled version—always verify questionable details visually or empirically via `tools/recorder original render` / `analysis twin`.
   - Follow [git-pr-workflow](.agents/skills/git-pr-workflow/SKILL.md) for branch naming, atomic commits, pre-push commit ancestry audits (`git log origin/main..HEAD`), and PR creation via `.tmp_pr_body.md`.
   - Always base branches on `origin/main` (`git checkout -b <branch> origin/main`) to prevent dragging squash-merged commits into new PRs.
   - Verify backend compilation (`dotnet build`) and frontend bundling before committing.
