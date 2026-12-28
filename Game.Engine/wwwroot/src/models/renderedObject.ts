@@ -125,6 +125,8 @@ export class RenderedObject {
   isInvulnerable: boolean;
   invulnerableStartTime: number;
   private _animCtx: AnimationContext;
+  private _isCulled = false;
+  private _bulletLifetimeResolved = false;
 
   constructor(container: CustomContainer) {
     this.container = container;
@@ -211,8 +213,12 @@ export class RenderedObject {
     spriteName: string | false,
     mode: number,
     zIndex: number,
+    precomputedLayers?: string[] | false,
   ): CustomSpriteLayer[] | false {
-    const layers = this.getModeMap(spriteName, mode);
+    const layers =
+      precomputedLayers !== undefined
+        ? precomputedLayers
+        : this.getModeMap(spriteName, mode);
     if (!layers) return false;
 
     const spriteLayers: CustomSpriteLayer[] = [];
@@ -226,11 +232,10 @@ export class RenderedObject {
         spriteLayer = this.activeTextures[textureName];
         // Restart cached one-shot animated sprites on reuse.
         if (
-          spriteLayer instanceof PIXI.AnimatedSprite &&
-          !spriteLayer.loop &&
-          !spriteLayer.playing
+          spriteLayer.isOneShotAnim &&
+          !(spriteLayer as PIXI.AnimatedSprite).playing
         ) {
-          spriteLayer.gotoAndPlay(0);
+          (spriteLayer as PIXI.AnimatedSprite).gotoAndPlay(0);
         }
       } else {
         spriteLayer = _loader.buildSprite(
@@ -257,7 +262,7 @@ export class RenderedObject {
       if (layers.indexOf(key) === -1) {
         const layer = this.activeTextures[key];
         if (layer) {
-          this.container.removeChild(layer);
+          layer.parent?.removeChild(layer);
           layer.destroy();
         }
         delete this.activeTextures[key];
@@ -271,8 +276,12 @@ export class RenderedObject {
     spriteName: string | false,
     mode: number,
     zIndex: number,
+    precomputedLayers?: string[] | false,
   ): particles.Emitter[] | false {
-    const layers = this.getModeMap(spriteName, mode);
+    const layers =
+      precomputedLayers !== undefined
+        ? precomputedLayers
+        : this.getModeMap(spriteName, mode);
     if (!layers) return false;
 
     const emitterLayers: particles.Emitter[] = [];
@@ -296,13 +305,12 @@ export class RenderedObject {
       }
     }
 
-    // Destroy emitters no longer in the active set.
+    // Return emitters no longer in the active set to the pool.
     for (const key in this.activeEmitters) {
       if (layers.indexOf(key) === -1) {
         const layer = this.activeEmitters[key];
         if (layer) {
-          this.container.removeChild(layer as unknown as PIXI.DisplayObject);
-          layer.destroy();
+          _loader.releaseEmitter(layer);
         }
         delete this.activeEmitters[key];
       }
@@ -319,18 +327,23 @@ export class RenderedObject {
 
   destroySprites(): void {
     if (this.spriteLayers) {
-      for (const layer of this.spriteLayers) {
-        this.container.removeChild(layer);
-        layer.destroy();
+      for (let i = 0; i < this.spriteLayers.length; i++) {
+        const layer = this.spriteLayers[i];
+        if (layer) {
+          layer.parent?.removeChild(layer);
+          layer.destroy();
+        }
       }
       this.spriteLayers = false;
       this.activeTextures = {};
     }
 
     if (this.emitterLayers) {
-      for (const layer of this.emitterLayers) {
-        this.container.removeChild(layer as unknown as PIXI.DisplayObject);
-        layer.destroy();
+      for (let i = 0; i < this.emitterLayers.length; i++) {
+        const layer = this.emitterLayers[i];
+        if (layer) {
+          _loader.releaseEmitter(layer);
+        }
       }
       this.emitterLayers = false;
       this.activeEmitters = {};
@@ -366,6 +379,9 @@ export class RenderedObject {
         this.isAbandoned = true;
         this.abandonedStartTime = performance.now();
       }
+      if (spriteName !== this.currentSpriteName) {
+        this._bulletLifetimeResolved = false;
+      }
 
       this.currentSpriteName = spriteName;
       this.currentMode = mode;
@@ -373,13 +389,41 @@ export class RenderedObject {
 
       if (reload) this.destroySprites();
 
-      this.spriteLayers = this.buildSpriteLayers(spriteName, mode, zIndex);
+      const modes = spriteName ? decodeModes(mode, spriteStr) : [];
+      const layers: string[] | false = spriteName
+        ? ((_loader.getSpriteDefinition(spriteStr, modes)?.textures as
+            string[] | undefined) ?? false)
+        : false;
 
-      this.foreachLayer((layer) => {
-        if (!layer.parent) this.container.addChildAt(layer, 2);
-      });
+      this.spriteLayers = this.buildSpriteLayers(
+        spriteName,
+        mode,
+        zIndex,
+        layers,
+      );
 
-      this.emitterLayers = this.buildEmitterLayers(spriteName, mode, zIndex);
+      const entityParent = this.container.entityContainer ?? this.container;
+      if (this.spriteLayers && this.spriteLayers.length) {
+        for (let i = 0; i < this.spriteLayers.length; i++) {
+          const layer = this.spriteLayers[i];
+          if (layer && !layer.parent) {
+            entityParent.addChild(layer);
+          }
+        }
+      }
+
+      const hasEmitters =
+        Boolean(spriteName) && _loader.spriteHasEmitters(spriteStr, modes);
+      if (hasEmitters || Object.keys(this.activeEmitters).length > 0) {
+        this.emitterLayers = this.buildEmitterLayers(
+          spriteName,
+          mode,
+          zIndex,
+          layers,
+        );
+      } else {
+        this.emitterLayers = false;
+      }
     }
   }
 
@@ -431,30 +475,36 @@ export class RenderedObject {
         !camera || camera.isWorldPointInView(newPosition.x, newPosition.y, 350);
 
       if (!isVisible) {
-        if (this.spriteLayers && this.spriteLayers.length) {
-          for (let i = 0; i < this.spriteLayers.length; i++) {
-            const layer = this.spriteLayers[i];
-            if (layer && layer.renderable) {
-              layer.renderable = false;
+        if (!this._isCulled) {
+          if (this.spriteLayers && this.spriteLayers.length) {
+            for (let i = 0; i < this.spriteLayers.length; i++) {
+              const layer = this.spriteLayers[i];
+              if (layer && layer.visible) {
+                layer.visible = false;
+              }
             }
           }
-        }
-        if (this.emitterLayers && this.emitterLayers.length) {
-          for (let i = 0; i < this.emitterLayers.length; i++) {
-            const emitter = this.emitterLayers[i];
-            if (emitter && emitter.emit) {
-              emitter.emit = false;
+          if (this.emitterLayers && this.emitterLayers.length) {
+            for (let i = 0; i < this.emitterLayers.length; i++) {
+              const emitter = this.emitterLayers[i];
+              if (emitter && emitter.emit) {
+                emitter.emit = false;
+              }
             }
           }
+          this._isCulled = true;
         }
       } else {
-        if (this.spriteLayers && this.spriteLayers.length) {
-          for (let i = 0; i < this.spriteLayers.length; i++) {
-            const layer = this.spriteLayers[i];
-            if (layer && !layer.renderable) {
-              layer.renderable = true;
+        if (this._isCulled) {
+          if (this.spriteLayers && this.spriteLayers.length) {
+            for (let i = 0; i < this.spriteLayers.length; i++) {
+              const layer = this.spriteLayers[i];
+              if (layer && !layer.visible) {
+                layer.visible = true;
+              }
             }
           }
+          this._isCulled = false;
         }
         const ctx = this._buildAnimationContext();
         _animator.animate(ctx, newPosition, this.body.Size, frameNow);
@@ -486,23 +536,27 @@ export class RenderedObject {
    * Updates body state, synchronises boost/invulnerability state with group
    * peers, computes bullet lifetime, and triggers sprite rebuilding if needed.
    */
-  update(updateData: BodyState): void {
+  update(updateData: BodyState, now?: number): void {
     this.body = updateData;
 
     const isBoostNow = (updateData.Mode & 1) !== 0;
     const groupID = updateData.Group || 0;
-    const now = performance.now();
-    pruneStaticState(now);
+    const currentNow = now !== undefined ? now : performance.now();
+    if (now === undefined) {
+      pruneStaticState(currentNow);
+    }
 
     // --- Boost state machine ---
     if (isBoostNow) {
       if (!this.isBoosting) {
         this.isBoosting = true;
         this.boostStartTime =
-          groupID && groupBoostTimes[groupID] ? groupBoostTimes[groupID] : now;
+          groupID && groupBoostTimes[groupID]
+            ? groupBoostTimes[groupID]
+            : currentNow;
         if (!groupID || !groupBoostTimes[groupID]) {
           if (groupID) {
-            groupBoostTimes[groupID] = now;
+            groupBoostTimes[groupID] = currentNow;
           }
           const bx =
             updateData.Position?.x ?? updateData.OriginalPosition?.x ?? 0;
@@ -527,9 +581,9 @@ export class RenderedObject {
         this.invulnerableStartTime =
           groupID && groupInvulnerableTimes[groupID]
             ? groupInvulnerableTimes[groupID]
-            : now;
+            : currentNow;
         if (groupID && !groupInvulnerableTimes[groupID]) {
-          groupInvulnerableTimes[groupID] = now;
+          groupInvulnerableTimes[groupID] = currentNow;
         }
       }
     } else if (this.isInvulnerable) {
@@ -541,28 +595,32 @@ export class RenderedObject {
     }
 
     // --- Bullet lifetime ---
-    const spriteStr = String(this.body?.Sprite || this.currentSpriteName || "");
-    if (spriteStr.startsWith("bullet") || spriteStr.startsWith("laser")) {
-      const m = updateData.Momentum;
-      if (m) {
-        const speed =
-          Math.sqrt(m.x * m.x + m.y * m.y) / WorldConfig.shotThrustScale;
-        const shipCount = WorldConfig.getShipCountFromSpeed(speed);
-        this.bulletLifetime =
-          WorldConfig.bulletLifeTable[shipCount] ?? 1985 + 25 * shipCount;
-      }
-
-      if (groupID) {
-        const existing = groupBulletData[groupID];
-        if (existing && now - existing.spawnTime < 500) {
+    if (!this._bulletLifetimeResolved) {
+      const spriteStr = String(
+        this.body?.Sprite || this.currentSpriteName || "",
+      );
+      if (spriteStr.startsWith("bullet") || spriteStr.startsWith("laser")) {
+        const existing = groupID ? groupBulletData[groupID] : undefined;
+        if (existing && currentNow - existing.spawnTime < 500) {
           this.spawnTime = existing.spawnTime;
           this.bulletLifetime = existing.lifetime;
         } else {
-          groupBulletData[groupID] = {
-            spawnTime: this.spawnTime,
-            lifetime: this.bulletLifetime,
-          };
+          const m = updateData.Momentum;
+          if (m) {
+            const speed =
+              Math.sqrt(m.x * m.x + m.y * m.y) / WorldConfig.shotThrustScale;
+            const shipCount = WorldConfig.getShipCountFromSpeed(speed);
+            this.bulletLifetime =
+              WorldConfig.bulletLifeTable[shipCount] ?? 1985 + 25 * shipCount;
+          }
+          if (groupID) {
+            groupBulletData[groupID] = {
+              spawnTime: this.spawnTime,
+              lifetime: this.bulletLifetime,
+            };
+          }
         }
+        this._bulletLifetimeResolved = true;
       }
     }
 

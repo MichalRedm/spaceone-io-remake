@@ -57,6 +57,7 @@ import { initFeaturedVideo } from "../ui/featuredVideo";
 import { show, hide, fadeIn, animateOpacity } from "../ui/domUtils";
 import { Vector2 } from "../math/vector2";
 import { CustomContainer } from "../rendering/customContainer";
+import { FastSwapContainer } from "../rendering/fastContainers";
 import { preloadAllAssets } from "../rendering/atlasLoader";
 import { prewarmCommonSpriteDefinitions } from "../models/renderedObject";
 import { GameAudio } from "../audio/gameAudio";
@@ -123,6 +124,8 @@ const background = new Background(container);
 const border = new Border(container);
 container.plotly = document.getElementById("plotly");
 const overlay = new Overlay(container, canvas, container.plotly);
+container.entityContainer = new FastSwapContainer();
+container.addChild(container.entityContainer);
 FX.init(container);
 const camera = new Camera(size);
 
