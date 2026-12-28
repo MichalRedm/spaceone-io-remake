@@ -133,21 +133,20 @@ export function resolveWorldInfo(
  * Live updates the player count badge for the current world from WebSocket view frames.
  */
 export function updateCurrentWorldPlayerCount(count: number): void {
+  if (lastPillCount === count) {
+    return;
+  }
+  lastPillCount = count;
+
   const worldInfo = resolveWorldInfo(currentJoinedWorldKey);
   if (worldInfo) {
     worldInfo.players = count;
   }
 
-  if (lastPillCount !== count) {
-    lastPillCount = count;
-    const playersEl = document.getElementById("world-selector-players");
-    if (playersEl) {
-      playersEl.textContent = `${count} Online`;
-      playersEl.classList.toggle(
-        "world-selector__badge--has-players",
-        count > 0,
-      );
-    }
+  const playersEl = document.getElementById("world-selector-players");
+  if (playersEl) {
+    playersEl.textContent = `${count} Online`;
+    playersEl.classList.toggle("world-selector__badge--has-players", count > 0);
   }
 
   if (worldInfo) {
@@ -223,6 +222,7 @@ function buildList(response: WorldInfo[]): void {
   lastKeys = keys;
 
   allWorlds = {};
+  lastPillCount = null;
 
   let html = "";
   for (const world of response) {
@@ -606,6 +606,7 @@ function show(): void {
 
 function joinWorld(worldKey: string): void {
   currentJoinedWorldKey = worldKey;
+  lastPillCount = null;
   const worldInfo = resolveWorldInfo(worldKey);
   if (worldInfo?.world) {
     currentJoinedWorldKey = worldInfo.world;

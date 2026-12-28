@@ -13,6 +13,8 @@ import type { ThemeRule } from "../parser/parseTheme";
 import { queryProperties } from "../parser/parseTheme";
 import { getDefaultTextureMapRules } from "../models/textureMap";
 import { Settings } from "../ui/settings";
+import { FLEET_NAME_STYLE } from "../models/fleet";
+import { realClearTimeout, realSetTimeout } from "../replay/virtualClock";
 
 const rawImages = import.meta.glob(
   [
@@ -375,8 +377,9 @@ export function preloadAllGameTextures(
 export function uploadTexturesToGPU(renderer?: PIXI.Renderer | any): void {
   if (!renderer || !renderer.plugins?.prepare) return;
   try {
-    const baseTexturesToUpload: PIXI.BaseTexture[] =
-      Object.values(baseTextureCache);
+    const baseTexturesToUpload: PIXI.BaseTexture[] = Array.from(
+      new Set(Object.values(baseTextureCache)),
+    );
     if (baseTexturesToUpload.length > 0) {
       renderer.plugins.prepare.upload(baseTexturesToUpload, () => {});
     }
@@ -386,7 +389,35 @@ export function uploadTexturesToGPU(renderer?: PIXI.Renderer | any): void {
 }
 
 /**
- * Master initialization lifecycle step: preloads image assets, parses theme textures, and uploads to GPU.
+ * Pre-warms `PIXI.TextMetrics.measureFont` for fleet nametags during startup so
+ * the synchronous `OffscreenCanvas.getImageData` pixel scan never stalls gameplay
+ * when the first opponent fleet enters the camera frustum.
+ */
+export async function prewarmTextMetrics(): Promise<void> {
+  try {
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise<void>((resolve) => {
+          const timer = realSetTimeout(resolve, 1500);
+          document.fonts.ready.then(
+            () => realClearTimeout(timer),
+            () => realClearTimeout(timer),
+          );
+        }),
+      ]);
+    }
+    const fontStr = FLEET_NAME_STYLE.toFontString();
+    PIXI.TextMetrics.clearMetrics(fontStr);
+    PIXI.TextMetrics.measureFont(fontStr);
+  } catch (e) {
+    console.warn("Text metrics prewarm skipped:", e);
+  }
+}
+
+/**
+ * Master initialization lifecycle step: preloads image assets, parses theme textures,
+ * pre-warms text metrics, and uploads base textures to GPU.
  *
  * @param app - Optional PixiJS Application instance.
  * @param enableMipmapping - Whether to enable mipmaps for all textures.
@@ -398,6 +429,7 @@ export async function preloadAllAssets(
   try {
     await preloadAllImages();
     preloadAllGameTextures(undefined, enableMipmapping);
+    await prewarmTextMetrics();
     if (app?.renderer) {
       uploadTexturesToGPU(app.renderer);
     }

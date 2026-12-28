@@ -200,6 +200,18 @@ export function resolveTrackingArrowOverlap(
   return [0, 0];
 }
 
+let cachedViewportWidth =
+  typeof window !== "undefined" ? window.innerWidth : 1280;
+let cachedViewportHeight =
+  typeof window !== "undefined" ? window.innerHeight : 720;
+
+if (typeof window !== "undefined") {
+  window.addEventListener("resize", () => {
+    cachedViewportWidth = window.innerWidth;
+    cachedViewportHeight = window.innerHeight;
+  });
+}
+
 /**
  * Reusable controller for a screen-edge tracking arrow DOM element.
  */
@@ -209,6 +221,9 @@ export class TrackingArrow {
   private readonly options: TrackingArrowOptions;
   private currentPosition: Vector2 | null = null;
   private isCurrentlyVisible = false;
+  private hasHiddenOnce = false;
+  private lastOpacity = "";
+  private lastTransform = "";
 
   /**
    * Initializes a tracking arrow controller bound to a DOM element or element ID.
@@ -272,8 +287,8 @@ export class TrackingArrow {
     const projection = computeScreenEdgeProjection(
       this.currentPosition,
       cameraWorldPos,
-      window.innerWidth,
-      window.innerHeight,
+      cachedViewportWidth,
+      cachedViewportHeight,
       this.options,
       angularNudge,
     );
@@ -283,21 +298,37 @@ export class TrackingArrow {
       return;
     }
 
-    el.style.display = "block";
-    el.style.opacity = `${projection.opacity}`;
-    el.style.transform = `translate3d(${projection.screenX}px, ${projection.screenY}px, 0) rotate(${projection.rotation}rad)`;
-    this.isCurrentlyVisible = true;
+    if (!this.isCurrentlyVisible) {
+      el.style.display = "block";
+      this.isCurrentlyVisible = true;
+    }
+    const opacityStr = `${projection.opacity}`;
+    if (opacityStr !== this.lastOpacity) {
+      el.style.opacity = opacityStr;
+      this.lastOpacity = opacityStr;
+    }
+    const transformStr = `translate3d(${projection.screenX}px, ${projection.screenY}px, 0) rotate(${projection.rotation}rad)`;
+    if (transformStr !== this.lastTransform) {
+      el.style.transform = transformStr;
+      this.lastTransform = transformStr;
+    }
   }
 
   /**
-   * Hides the tracking arrow element unconditionally.
+   * Hides the tracking arrow element, skipping redundant DOM writes when already hidden.
    */
   public hide(): void {
+    if (!this.isCurrentlyVisible && this.hasHiddenOnce) {
+      return;
+    }
     const el = this.getElement();
     if (el) {
       el.style.opacity = "0";
       el.style.display = "none";
       this.isCurrentlyVisible = false;
+      this.hasHiddenOnce = true;
+      this.lastOpacity = "0";
+      this.lastTransform = "";
     }
   }
 

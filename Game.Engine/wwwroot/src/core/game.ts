@@ -57,7 +57,9 @@ import { initFeaturedVideo } from "../ui/featuredVideo";
 import { show, hide, fadeIn, animateOpacity } from "../ui/domUtils";
 import { Vector2 } from "../math/vector2";
 import { CustomContainer } from "../rendering/customContainer";
+import { FastSwapContainer } from "../rendering/fastContainers";
 import { preloadAllAssets } from "../rendering/atlasLoader";
+import { prewarmCommonSpriteDefinitions } from "../models/renderedObject";
 import { GameAudio } from "../audio/gameAudio";
 import { ReplayController } from "../replay/replayBridge";
 import { isReplayMode } from "../replay/virtualClock";
@@ -97,7 +99,9 @@ const container = new CustomContainer();
 app.stage.addChild(container);
 
 // Preload all assets and warm up GPU before gameplay
-const assetsReadyPromise = preloadAllAssets(app, true);
+const assetsReadyPromise = preloadAllAssets(app, true).then(() => {
+  prewarmCommonSpriteDefinitions();
+});
 
 const backgroundGroup = new pixiAny.display.Group(0, true);
 const tileGroup = new pixiAny.display.Group(1, true);
@@ -120,6 +124,8 @@ const background = new Background(container);
 const border = new Border(container);
 container.plotly = document.getElementById("plotly");
 const overlay = new Overlay(container, canvas, container.plotly);
+container.entityContainer = new FastSwapContainer();
+container.addChild(container.entityContainer);
 FX.init(container);
 const camera = new Camera(size);
 
@@ -153,6 +159,17 @@ interface GameViewState {
 }
 
 const cache = new Cache(container);
+cache.camera = camera;
+const selfNickContainer = document.getElementById("self-nick-container");
+const _fbNetBody = new FBGame.Engine.Networking.FlatBuffers.NetBody();
+const _fbOrigPos = new FBGame.Engine.Networking.FlatBuffers.Vec2();
+const _fbVel = new FBGame.Engine.Networking.FlatBuffers.Vec2();
+const _fbNetGroup = new FBGame.Engine.Networking.FlatBuffers.NetGroup();
+const _fbCamera = new FBGame.Engine.Networking.FlatBuffers.NetBody();
+const _updatesBuf: BodyState[] = [];
+const _deletesBuf: number[] = [];
+const _groupsBuf: GroupState[] = [];
+const _groupDeletesBuf: number[] = [];
 let view: GameViewState | null = null;
 let serverTimeOffset: number | false = false;
 let lastOffset = 0;
@@ -172,7 +189,6 @@ const connection = new Connection();
 function syncLiveClientSettings(): void {
   connection.bandwidthThrottle = Settings.bandwidth;
   hud.update();
-  const selfNickContainer = document.getElementById("self-nick-container");
   selfNickContainer?.classList.toggle("is-hidden", !Settings.showOwnName);
 }
 
@@ -219,8 +235,8 @@ function bodyFromServer(
 ): BodyState | null {
   if (!body) return null;
   const id = body.id();
-  const originalPosition = body.originalPosition();
-  const momentum = body.velocity();
+  const originalPosition = body.originalPosition(_fbOrigPos);
+  const momentum = body.velocity(_fbVel);
   const groupID = body.group();
 
   const spriteIndex = body.sprite();
@@ -263,6 +279,7 @@ function bodyFromServer(
         );
       }
     }
+    existing.lastProjectedTime = undefined;
     interpolator.reconcileSnapshot(existing, prevX, prevY, snapshotTime);
     return existing;
   }
@@ -481,19 +498,19 @@ connection.onView = (newView) => {
   const snapshotTime = getCurrentGameTime();
 
   const groupsLength = newView.groupsLength();
-  const groups: GroupState[] = [];
+  _groupsBuf.length = 0;
   for (let u = 0; u < groupsLength; u++) {
-    const group = newView.groups(u);
+    const group = newView.groups(u, _fbNetGroup);
     const parsed = groupFromServer(cache, group);
-    if (parsed) groups.push(parsed);
+    if (parsed) _groupsBuf.push(parsed);
   }
 
   const updatesLength = newView.updatesLength();
-  const updates: BodyState[] = [];
+  _updatesBuf.length = 0;
   for (let u = 0; u < updatesLength; u++) {
-    const update = newView.updates(u);
+    const update = newView.updates(u, _fbNetBody);
     const parsed = bodyFromServer(cache, update, snapshotTime);
-    if (parsed) updates.push(parsed);
+    if (parsed) _updatesBuf.push(parsed);
   }
 
   const announcementsLength = newView.announcementsLength();
@@ -534,18 +551,18 @@ connection.onView = (newView) => {
 
   updateCounter += updatesLength;
 
-  const deletes: number[] = [];
+  _deletesBuf.length = 0;
   const deletesLength = newView.deletesLength();
   for (let d = 0; d < deletesLength; d++) {
     const del = newView.deletes(d);
-    if (del !== null) deletes.push(del);
+    if (del !== null) _deletesBuf.push(del);
   }
 
-  const groupDeletes: number[] = [];
+  _groupDeletesBuf.length = 0;
   const groupDeletesLength = newView.groupDeletesLength();
   for (let d = 0; d < groupDeletesLength; d++) {
     const gdel = newView.groupDeletes(d);
-    if (gdel !== null) groupDeletes.push(gdel);
+    if (gdel !== null) _groupDeletesBuf.push(gdel);
   }
 
   if (newView.worldSize() !== border.worldSize) {
@@ -560,7 +577,18 @@ connection.onView = (newView) => {
     worldSize,
   );
 
-  cache.update(updates, deletes, groups, groupDeletes, snapshotTime, fleetID);
+  cache.update(
+    _updatesBuf,
+    _deletesBuf,
+    _groupsBuf,
+    _groupDeletesBuf,
+    snapshotTime,
+    fleetID,
+  );
+  _updatesBuf.length = 0;
+  _deletesBuf.length = 0;
+  _groupsBuf.length = 0;
+  _groupDeletesBuf.length = 0;
   overlay.update(newView.customData());
 
   const livePlayerCount = newView.playerCount();
@@ -573,9 +601,6 @@ connection.onView = (newView) => {
     if (ownFleetID) {
       const ownFleetGroup = cache.getGroup(ownFleetID);
       if (ownFleetGroup?.Caption) {
-        const selfNickContainer = document.getElementById(
-          "self-nick-container",
-        );
         if (
           selfNickContainer &&
           selfNickContainer.textContent !== ownFleetGroup.Caption
@@ -589,7 +614,7 @@ connection.onView = (newView) => {
   }
 
   view.camera =
-    bodyFromServer(cache, newView.camera(), snapshotTime) ?? undefined;
+    bodyFromServer(cache, newView.camera(_fbCamera), snapshotTime) ?? undefined;
 
   if (spawnOnView) {
     spawnOnView = false;
@@ -736,7 +761,6 @@ function doSpawn(): void {
     getToken() ?? "",
   );
 
-  const selfNickContainer = document.getElementById("self-nick-container");
   if (selfNickContainer) selfNickContainer.textContent = Controls.nick;
 
   if (spawnTimeout) clearTimeout(spawnTimeout);
@@ -852,6 +876,7 @@ const sizeCanvas = () => {
   minimap.size(size);
   app.renderer.resize(width, height);
   container.scale.set(width / zoom, width / zoom);
+  Controls.invalidateCanvasRect();
 };
 
 sizeCanvas();
@@ -909,6 +934,10 @@ const mouseWorldPos = new Vector2(0, 0);
 let currentFleetSize = -1;
 let lastDangerZoneState: boolean | null = null;
 
+function compareNumbersAsc(a: number, b: number): number {
+  return a - b;
+}
+
 const cameraMedianXs: number[] = [];
 const cameraMedianYs: number[] = [];
 
@@ -942,8 +971,8 @@ function computeFleetMedianPosition(
     return { x: cameraMedianXs[0]!, y: cameraMedianYs[0]! };
   }
 
-  cameraMedianXs.sort((a, b) => a - b);
-  cameraMedianYs.sort((a, b) => a - b);
+  cameraMedianXs.sort(compareNumbersAsc);
+  cameraMedianYs.sort(compareNumbersAsc);
 
   const mid = count >> 1;
   if (count % 2 === 1) {
@@ -1004,8 +1033,7 @@ app.ticker.add(() => {
     lastCamera.x = position.x;
     lastCamera.y = position.y;
 
-    camera.moveTo(position);
-    camera.zoomTo(zoom);
+    camera.setView(position, zoom);
   } else {
     position.x = 0;
     position.y = 0;
@@ -1036,7 +1064,7 @@ app.ticker.add(() => {
   if (dangerZoneWarning) {
     const isOutOfBounds =
       (Math.abs(position.x) > worldSize || Math.abs(position.y) > worldSize) &&
-      document.body.classList.contains("alive");
+      Boolean(lastAliveState);
     GameAudio.updateDangerZone(isOutOfBounds, performance.now());
     if (isOutOfBounds !== lastDangerZoneState) {
       lastDangerZoneState = isOutOfBounds;

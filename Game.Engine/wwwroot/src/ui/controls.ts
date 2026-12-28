@@ -346,11 +346,15 @@ export interface ControlsType {
   ship: string;
   /** Attaches event listeners to the canvas element. */
   registerCanvas(canvas: HTMLCanvasElement): void;
+  /** Invalidates the cached canvas bounding rect so the next mouse event re-measures layout. */
+  invalidateCanvasRect(): void;
   /** Initializes ship color picker options according to world configuration. */
   initializeWorld(world?: any): void;
   /** Unlocks Discord-exclusive secret ship skins. */
   addSecretShips(discord?: any): void;
 }
+
+let _invalidateCanvasRect: (() => void) | null = null;
 
 /**
  * Singleton managing player steering inputs, aim vectors, and key listeners.
@@ -381,15 +385,49 @@ export const Controls: ControlsType = {
   color: null,
   ship: "ship_green",
 
+  invalidateCanvasRect(): void {
+    _invalidateCanvasRect?.();
+  },
+
   registerCanvas(canvas: HTMLCanvasElement): void {
+    let canvasRect: DOMRect | null = null;
+    let cachedCanvasWidth = -1;
+    let cachedCanvasHeight = -1;
+    const invalidateCanvasRect = () => {
+      canvasRect = null;
+      cachedCanvasWidth = -1;
+      cachedCanvasHeight = -1;
+    };
+    _invalidateCanvasRect = invalidateCanvasRect;
+    window.addEventListener("resize", invalidateCanvasRect);
+    window.addEventListener("scroll", invalidateCanvasRect, { passive: true });
+    document.addEventListener("fullscreenchange", invalidateCanvasRect);
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(invalidateCanvasRect);
+      ro.observe(canvas);
+      if (canvas.parentElement) {
+        ro.observe(canvas.parentElement);
+      }
+    }
+
     const getMousePos = (
       c: HTMLCanvasElement,
       { clientX, clientY }: MouseEvent,
     ) => {
-      const rect = c.getBoundingClientRect();
+      if (
+        !canvasRect ||
+        canvasRect.width === 0 ||
+        canvasRect.height === 0 ||
+        cachedCanvasWidth !== c.width ||
+        cachedCanvasHeight !== c.height
+      ) {
+        canvasRect = c.getBoundingClientRect();
+        cachedCanvasWidth = c.width;
+        cachedCanvasHeight = c.height;
+      }
       return {
-        x: clientX - rect.left,
-        y: clientY - rect.top,
+        x: clientX - canvasRect.left,
+        y: clientY - canvasRect.top,
       };
     };
     if (isMobile && nipple) {

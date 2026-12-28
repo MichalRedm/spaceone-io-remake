@@ -10,6 +10,7 @@
 import * as PIXI from "pixi.js";
 import { textureCache } from "./textureCache";
 import type { CustomContainer } from "../rendering/customContainer";
+import { FastParticleContainer } from "../rendering/fastContainers";
 import { Settings } from "../ui/settings";
 
 /**
@@ -102,13 +103,32 @@ class FXManager {
    */
   public init(container: CustomContainer): void {
     if (!container.emitterContainer) {
-      container.emitterContainer = new PIXI.Container();
+      const emitterContainer = new PIXI.Container();
       if (container.bodyGroup) {
-        container.emitterContainer.parentGroup = container.bodyGroup;
+        emitterContainer.parentGroup = container.bodyGroup;
       }
-      container.addChild(container.emitterContainer);
+      emitterContainer.zOrder = 0;
+      (
+        emitterContainer as unknown as { layerableChildren: boolean }
+      ).layerableChildren = false;
+
+      const fxContainer = new PIXI.Container();
+      (
+        fxContainer as unknown as { layerableChildren: boolean }
+      ).layerableChildren = false;
+      emitterContainer.addChild(fxContainer);
+
+      const particleContainer = new FastParticleContainer(512);
+      emitterContainer.addChild(particleContainer);
+
+      container.emitterContainer = emitterContainer;
+      container.fxContainer = fxContainer;
+      container.particleContainer = particleContainer;
+      container.addChild(emitterContainer);
+    } else if (!container.fxContainer) {
+      container.fxContainer = container.emitterContainer;
     }
-    this.container = container.emitterContainer;
+    this.container = container.fxContainer ?? null;
   }
 
   private static readonly MAX_POOL_SIZE = 100;
@@ -403,10 +423,12 @@ class FXManager {
 
   /**
    * Advances active particle simulation by one frame, applying drift, shrink, and fading.
+   *
+   * @param frameNow - Optional cached `performance.now()` timestamp for this frame.
    */
-  public update(): void {
+  public update(frameNow?: number): void {
     if (this.activeParticles.length === 0) return;
-    const now = performance.now();
+    const now = frameNow ?? performance.now();
 
     for (let i = this.activeParticles.length - 1; i >= 0; i--) {
       const p = this.activeParticles[i];

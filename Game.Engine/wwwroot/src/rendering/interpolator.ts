@@ -55,6 +55,8 @@ export interface InterpolableObject {
   Position?: Vector2 | { x: number; y: number };
   /** Reused projection container. */
   projectedPoint?: ProjectedPoint;
+  /** Authoritative timestamp matching the cached `projectedPoint` to avoid duplicate per-frame projection. */
+  lastProjectedTime?: number;
   /** Previous frame snapshot for smoothing. */
   previous?:
     | {
@@ -132,6 +134,10 @@ export class Interpolator {
    * @returns Projected world coordinate and angle.
    */
   projectObject(object: InterpolableObject, time: number): ProjectedPoint {
+    if (object.lastProjectedTime === time && object.projectedPoint) {
+      return object.projectedPoint;
+    }
+
     const timeShift = time - object.DefinitionTime;
     const rawAngle = object.OriginalAngle + timeShift * object.AngularVelocity;
     const rawX = object.OriginalPosition.x + timeShift * object.Momentum.x;
@@ -154,6 +160,8 @@ export class Interpolator {
           posX += object.errorOffset.x * posDecay;
           posY += object.errorOffset.y * posDecay;
         }
+      } else {
+        object.errorStartTime = undefined;
       }
     }
 
@@ -173,6 +181,7 @@ export class Interpolator {
     object.projectedPoint.x = posX;
     object.projectedPoint.y = posY;
     object.projectedPoint.Angle = angle;
+    object.lastProjectedTime = time;
     return object.projectedPoint;
   }
 
@@ -212,5 +221,6 @@ export class Interpolator {
     }
 
     object.errorStartTime = time;
+    object.lastProjectedTime = undefined;
   }
 }
