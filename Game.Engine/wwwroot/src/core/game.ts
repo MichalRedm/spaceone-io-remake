@@ -79,7 +79,8 @@ pixiAny.tilemap = pixiAny.tilemap || pixi_tilemap;
 const size = { width: 1000, height: 500 };
 const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
 let zoom = 1000;
-const cameraDrag = 0.7;
+/** Original Spaceone.io SolveCamera() per-60Hz-frame EMA drag (2/3 -> 33.3 ms lag at 60 Hz). */
+const cameraDrag = 2 / 3;
 
 PIXI.settings.SCALE_MODE = PIXI.SCALE_MODES.LINEAR;
 const app = new PIXI.Application(<any>{
@@ -197,16 +198,24 @@ document
     arenaLink.copy();
   });
 
+function getCurrentGameTime(): number {
+  return (
+    performance.now() + (serverTimeOffset !== false ? serverTimeOffset : 0)
+  );
+}
+
 /**
  * Deserializes a FlatBuffers `NetBody` network buffer into a strongly-typed `BodyState` object.
  *
- * @param _cache - Entity cache instance.
+ * @param cache - Entity cache instance.
  * @param body - Raw FlatBuffers NetBody pointer.
+ * @param snapshotTime - Authoritative client time (ms) used to reconcile snapshot error offsets.
  * @returns Deserialized BodyState object, or `null` if body pointer is null.
  */
 function bodyFromServer(
   cache: Cache,
   body: FBGame.Engine.Networking.FlatBuffers.NetBody | null,
+  snapshotTime: number,
 ): BodyState | null {
   if (!body) return null;
   const id = body.id();
@@ -221,6 +230,10 @@ function bodyFromServer(
 
   const existing = cache.getBody(id);
   if (existing) {
+    const prevVisual = interpolator.projectObject(existing, snapshotTime);
+    const prevX = prevVisual.x;
+    const prevY = prevVisual.y;
+
     existing.DefinitionTime = body.definitionTime();
     const sz = body.size();
     if (sz !== -1) existing.Size = sz * 5;
@@ -250,6 +263,7 @@ function bodyFromServer(
         );
       }
     }
+    interpolator.reconcileSnapshot(existing, prevX, prevY, snapshotTime);
     return existing;
   }
 
@@ -453,9 +467,18 @@ connection.onView = (newView) => {
     GameAudio.onPlayerDeath();
   }
 
-  lastOffset = view.time + connection.latency / 2 - performance.now();
-  if (serverTimeOffset === false) serverTimeOffset = lastOffset;
-  serverTimeOffset = 0.95 * serverTimeOffset + 0.05 * lastOffset;
+  lastOffset = view.time - performance.now();
+  if (serverTimeOffset === false) {
+    serverTimeOffset = lastOffset;
+  } else {
+    const offsetDelta = lastOffset - serverTimeOffset;
+    if (Math.abs(offsetDelta) > 250) {
+      serverTimeOffset = lastOffset;
+    } else {
+      serverTimeOffset += offsetDelta * 0.05;
+    }
+  }
+  const snapshotTime = getCurrentGameTime();
 
   const groupsLength = newView.groupsLength();
   const groups: GroupState[] = [];
@@ -469,7 +492,7 @@ connection.onView = (newView) => {
   const updates: BodyState[] = [];
   for (let u = 0; u < updatesLength; u++) {
     const update = newView.updates(u);
-    const parsed = bodyFromServer(cache, update);
+    const parsed = bodyFromServer(cache, update, snapshotTime);
     if (parsed) updates.push(parsed);
   }
 
@@ -537,7 +560,7 @@ connection.onView = (newView) => {
     worldSize,
   );
 
-  cache.update(updates, deletes, groups, groupDeletes, gameTime, fleetID);
+  cache.update(updates, deletes, groups, groupDeletes, snapshotTime, fleetID);
   overlay.update(newView.customData());
 
   const livePlayerCount = newView.playerCount();
@@ -565,7 +588,8 @@ connection.onView = (newView) => {
     cooldown.hide();
   }
 
-  view.camera = bodyFromServer(cache, newView.camera()) ?? undefined;
+  view.camera =
+    bodyFromServer(cache, newView.camera(), snapshotTime) ?? undefined;
 
   if (spawnOnView) {
     spawnOnView = false;
@@ -885,12 +909,57 @@ const mouseWorldPos = new Vector2(0, 0);
 let currentFleetSize = -1;
 let lastDangerZoneState: boolean | null = null;
 
+const cameraMedianXs: number[] = [];
+const cameraMedianYs: number[] = [];
+
+/**
+ * Computes the per-axis median world position of the given fleet's rendered ships,
+ * matching original Spaceone.io's `SolveCamera()` behavior so trailing outliers
+ * do not pull the camera backward.
+ *
+ * @param ships - Fleet ship visual controllers.
+ * @param time - Authoritative client render time in milliseconds.
+ * @returns Median world position, or `null` if no ships have a body snapshot.
+ */
+function computeFleetMedianPosition(
+  ships: ReadonlyArray<{ body?: BodyState | null }>,
+  time: number,
+): { x: number; y: number } | null {
+  cameraMedianXs.length = 0;
+  cameraMedianYs.length = 0;
+
+  for (let i = 0; i < ships.length; i++) {
+    const body = ships[i]?.body;
+    if (!body) continue;
+    const projected = interpolator.projectObject(body, time);
+    cameraMedianXs.push(projected.x);
+    cameraMedianYs.push(projected.y);
+  }
+
+  const count = cameraMedianXs.length;
+  if (count === 0) return null;
+  if (count === 1) {
+    return { x: cameraMedianXs[0]!, y: cameraMedianYs[0]! };
+  }
+
+  cameraMedianXs.sort((a, b) => a - b);
+  cameraMedianYs.sort((a, b) => a - b);
+
+  const mid = count >> 1;
+  if (count % 2 === 1) {
+    return { x: cameraMedianXs[mid]!, y: cameraMedianYs[mid]! };
+  }
+  return {
+    x: 0.5 * (cameraMedianXs[mid - 1]! + cameraMedianXs[mid]!),
+    y: 0.5 * (cameraMedianYs[mid - 1]! + cameraMedianYs[mid]!),
+  };
+}
+
 // Game Loop
 app.ticker.add(() => {
   window.Game.isBackgrounded = false;
   const _latency = connection.minLatency || 0;
-  gameTime =
-    performance.now() + (serverTimeOffset !== false ? serverTimeOffset : 0);
+  gameTime = getCurrentGameTime();
   frameCounter++;
 
   const ownGroup = cache.getGroup(fleetID);
@@ -914,10 +983,23 @@ app.ticker.add(() => {
 
   const position = currentCameraPosition;
 
-  if (view && view.camera) {
-    const positionA = interpolator.projectObject(view.camera, gameTime);
-    position.x = positionA.x * (1 - cameraDrag) + lastCamera.x * cameraDrag;
-    position.y = positionA.y * (1 - cameraDrag) + lastCamera.y * cameraDrag;
+  const fleetShips = ownGroup?.renderer?.ships;
+  const fleetTarget =
+    fleetShips && fleetShips.length > 0
+      ? computeFleetMedianPosition(fleetShips, gameTime)
+      : null;
+
+  if (fleetTarget || (view && view.camera)) {
+    const positionA =
+      fleetTarget ?? interpolator.projectObject(view!.camera!, gameTime);
+    const frameDtMs = Math.min(100, Math.max(0, app.ticker.deltaMS));
+    const effectiveCameraDrag = Math.pow(cameraDrag, frameDtMs / (1000 / 60));
+    position.x =
+      positionA.x * (1 - effectiveCameraDrag) +
+      lastCamera.x * effectiveCameraDrag;
+    position.y =
+      positionA.y * (1 - effectiveCameraDrag) +
+      lastCamera.y * effectiveCameraDrag;
 
     lastCamera.x = position.x;
     lastCamera.y = position.y;
