@@ -128,7 +128,7 @@ export class FastParticleContainer extends PIXI.ParticleContainer {
   /** Whether `pixi-layers` should traverse children individually (always `false`). */
   layerableChildren = false;
 
-  constructor(maxSize = 4096) {
+  constructor(maxSize = 512) {
     super(
       maxSize,
       {
@@ -138,7 +138,7 @@ export class FastParticleContainer extends PIXI.ParticleContainer {
         uvs: true,
         tint: true,
       },
-      Math.min(maxSize, 16384),
+      Math.min(maxSize, 512),
       true,
     );
     this.roundPixels = false;

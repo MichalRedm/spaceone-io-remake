@@ -118,7 +118,7 @@ class FXManager {
       ).layerableChildren = false;
       emitterContainer.addChild(fxContainer);
 
-      const particleContainer = new FastParticleContainer(4096);
+      const particleContainer = new FastParticleContainer(512);
       emitterContainer.addChild(particleContainer);
 
       container.emitterContainer = emitterContainer;
