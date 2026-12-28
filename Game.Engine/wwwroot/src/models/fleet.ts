@@ -15,6 +15,22 @@ import type { Camera } from "../rendering/camera";
 const FLEET_FONT_FAMILY = "Exo 2";
 const FLEET_NAME_FONT_SIZE = 14;
 
+/** Shared immutable style for fleet captain nametags (4x supersampled for crisp downscaling). */
+export const FLEET_NAME_STYLE = new PIXI.TextStyle({
+  fontFamily: [FLEET_FONT_FAMILY, "NotoColorEmoji"],
+  fontSize: FLEET_NAME_FONT_SIZE * 4,
+  fill: 0xffffff,
+  stroke: "black",
+  strokeThickness: 8,
+});
+
+/** Shared immutable style for lazy-created fleet chat balloons. */
+export const FLEET_CHAT_STYLE = new PIXI.TextStyle({
+  fontFamily: "FontAwesome",
+  fontSize: FLEET_NAME_FONT_SIZE,
+  fill: 0xffffff,
+});
+
 /**
  * Controller managing a collection of ships belonging to a single player fleet.
  *
@@ -33,8 +49,8 @@ export class Fleet {
   ID: number;
   /** PixiJS text display object for player nickname. */
   text: PIXI.Text;
-  /** PixiJS text display object for chat message balloon. */
-  textChat: PIXI.Text;
+  /** Lazily instantiated PixiJS text display object for chat message balloon. */
+  textChat: PIXI.Text | null;
   /** Current chat bubble text string, or `null` if none active. */
   chat?: string | null;
   /** Telemetry plot data payload if enabled for debugging. */
@@ -53,36 +69,36 @@ export class Fleet {
     this.caption = null;
     this.ships = [];
     this.ID = 0;
-    this.text = new PIXI.Text("", {
-      fontFamily: [FLEET_FONT_FAMILY, "NotoColorEmoji"],
-      fontSize: FLEET_NAME_FONT_SIZE * 4,
-      fill: 0xffffff,
-    });
+    this.text = new PIXI.Text("", FLEET_NAME_STYLE);
     this.text.scale.x = 0.25;
     this.text.scale.y = 0.25;
-    this.text.style.stroke = "black";
-    this.text.style.strokeThickness = 8;
     this.text.parentGroup = this.container.bodyGroup;
     this.text.zOrder = 350;
-
-    this.textChat = new PIXI.Text("", {
-      fontFamily: "FontAwesome",
-      fontSize: FLEET_NAME_FONT_SIZE,
-      fill: 0xffffff,
-    });
-    this.textChat.parentGroup = this.container.bodyGroup;
-    this.textChat.zOrder = 351;
-    this.chat = null;
-    this.plotly = null;
     this.text.anchor.set(0.5, 0.5);
-    this.textChat.anchor.set(0.5, 0.5);
     this.text.position.x = 0;
     this.text.position.y = 0;
-    this.textChat.position.x = 0;
-    this.textChat.position.y = 0;
+    this.text.visible = false;
+
+    this.textChat = null;
+    this.chat = null;
+    this.plotly = null;
 
     this.container.addChild(this.text);
-    this.container.addChild(this.textChat);
+  }
+
+  private ensureTextChat(): PIXI.Text {
+    if (!this.textChat) {
+      const chatText = new PIXI.Text("", FLEET_CHAT_STYLE);
+      chatText.parentGroup = this.container.bodyGroup;
+      chatText.zOrder = 351;
+      chatText.anchor.set(0.5, 0.5);
+      chatText.position.x = this.text.position.x;
+      chatText.position.y = this.text.position.y - 200;
+      chatText.visible = false;
+      this.container.addChild(chatText);
+      this.textChat = chatText;
+    }
+    return this.textChat;
   }
 
   /**
@@ -101,7 +117,13 @@ export class Fleet {
    * @param ship - Ship to remove.
    */
   removeShip(ship: Ship): void {
-    this.ships = this.ships.filter((s) => s !== ship);
+    const idx = this.ships.indexOf(ship);
+    if (idx === -1) return;
+    const last = this.ships.length - 1;
+    if (idx !== last) {
+      this.ships[idx] = this.ships[last]!;
+    }
+    this.ships.pop();
   }
 
   /**
@@ -169,15 +191,6 @@ export class Fleet {
     camera?: Camera,
   ): void {
     if (this.ships.length > 0 && (this.ID !== myFleetID || isSpectating)) {
-      if (this.text.visible !== Settings.namesEnabled)
-        this.text.visible = Settings.namesEnabled;
-
-      if (this.caption) this.text.text = this.caption;
-      else this.text.text = "";
-
-      if (this.chat) this.textChat.text = this.chat;
-      else this.textChat.text = "";
-
       let accX = 0,
         accY = 0,
         count = 0;
@@ -200,22 +213,45 @@ export class Fleet {
       }
 
       if (count > 0) {
-        const offsetY = 0;
         const posX = accX / count;
-        const posY = accY / count + offsetY;
-        this.text.position.x = posX;
-        this.text.position.y = posY;
-        this.textChat.position.x = posX;
-        this.textChat.position.y = posY - 200;
-
+        const posY = accY / count;
         const inView = !camera || camera.isWorldPointInView(posX, posY, 350);
-        if (this.text.renderable !== inView) this.text.renderable = inView;
-        if (this.textChat.renderable !== inView)
-          this.textChat.renderable = inView;
+
+        const showName =
+          Settings.namesEnabled && inView && Boolean(this.caption);
+        if (this.text.visible !== showName) {
+          this.text.visible = showName;
+        }
+        if (showName) {
+          if (this.text.text !== this.caption) {
+            this.text.text = this.caption!;
+          }
+          this.text.position.x = posX;
+          this.text.position.y = posY;
+        }
+
+        if (this.chat && inView) {
+          const chatText = this.ensureTextChat();
+          if (chatText.text !== this.chat) {
+            chatText.text = this.chat;
+          }
+          chatText.position.x = posX;
+          chatText.position.y = posY - 200;
+          if (!chatText.visible) chatText.visible = true;
+        } else if (this.textChat && this.textChat.visible) {
+          this.textChat.visible = false;
+        }
+      } else {
+        if (this.text.visible) this.text.visible = false;
+        if (this.textChat && this.textChat.visible) {
+          this.textChat.visible = false;
+        }
       }
     } else {
-      this.text.visible = false;
-      this.textChat.visible = false;
+      if (this.text.visible) this.text.visible = false;
+      if (this.textChat && this.textChat.visible) {
+        this.textChat.visible = false;
+      }
     }
   }
 
@@ -224,9 +260,16 @@ export class Fleet {
    */
   destroy(): void {
     this.container.removeChild(this.text);
-    this.container.removeChild(this.textChat);
     this.text.destroy({ children: true, texture: true, baseTexture: true });
-    this.textChat.destroy({ children: true, texture: true, baseTexture: true });
+    if (this.textChat) {
+      this.container.removeChild(this.textChat);
+      this.textChat.destroy({
+        children: true,
+        texture: true,
+        baseTexture: true,
+      });
+      this.textChat = null;
+    }
     if (this.usingPlotly) {
       if (this.container.plotly) {
         this.container.plotly.used = false;

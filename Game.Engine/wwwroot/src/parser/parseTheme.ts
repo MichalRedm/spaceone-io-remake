@@ -191,6 +191,8 @@ export function parseCssIntoRules(css?: string): ThemeRule[] {
   return parseScssIntoRules(css ?? "");
 }
 
+const SIMPLE_TAG_RE = /^[a-zA-Z0-9_-]+$/;
+
 /**
  * Evaluates whether an element query descriptor satisfies a given CSS selector.
  *
@@ -203,6 +205,9 @@ export function selectorMatches(
   selectProps: ElementQueryProps,
 ): boolean {
   if (!selector || selector.trim() === "") return false;
+  if (SIMPLE_TAG_RE.test(selector)) {
+    return selector === (selectProps.element ?? "");
+  }
   try {
     const thing: any = {
       type: "tag",

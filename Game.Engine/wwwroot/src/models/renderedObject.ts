@@ -655,3 +655,10 @@ export function getSpriteDefinition(
 export function getTextureImage(textureName: string): HTMLImageElement {
   return RenderedObject.getTextureImage(textureName);
 }
+
+/**
+ * Pre-warms SCSS sprite/texture definitions for all common colors and modes.
+ */
+export function prewarmCommonSpriteDefinitions(): void {
+  _loader.prewarmCommonDefinitions();
+}

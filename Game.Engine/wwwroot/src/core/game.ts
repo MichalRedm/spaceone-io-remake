@@ -58,6 +58,7 @@ import { show, hide, fadeIn, animateOpacity } from "../ui/domUtils";
 import { Vector2 } from "../math/vector2";
 import { CustomContainer } from "../rendering/customContainer";
 import { preloadAllAssets } from "../rendering/atlasLoader";
+import { prewarmCommonSpriteDefinitions } from "../models/renderedObject";
 import { GameAudio } from "../audio/gameAudio";
 import { ReplayController } from "../replay/replayBridge";
 import { isReplayMode } from "../replay/virtualClock";
@@ -97,7 +98,9 @@ const container = new CustomContainer();
 app.stage.addChild(container);
 
 // Preload all assets and warm up GPU before gameplay
-const assetsReadyPromise = preloadAllAssets(app, true);
+const assetsReadyPromise = preloadAllAssets(app, true).then(() => {
+  prewarmCommonSpriteDefinitions();
+});
 
 const backgroundGroup = new pixiAny.display.Group(0, true);
 const tileGroup = new pixiAny.display.Group(1, true);

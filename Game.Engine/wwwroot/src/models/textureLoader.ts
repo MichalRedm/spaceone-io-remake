@@ -47,6 +47,7 @@ export class TextureLoader {
     string,
     Record<string, unknown> | null
   >();
+  private readonly _hasEmitterLayersCache = new Map<string, boolean>();
 
   /**
    * Constructs a TextureLoader service bound to theme rules.
@@ -131,6 +132,78 @@ export class TextureLoader {
 
     this._spriteDefCache.set(cacheKey, spriteDefinition);
     return spriteDefinition;
+  }
+
+  /**
+   * Returns a cached boolean indicating whether any layer for the given sprite
+   * and mode classes is a particle emitter.
+   */
+  spriteHasEmitters(spriteName: string, additional: string[] = []): boolean {
+    const cacheKey = `${spriteName}__${additional.join("_")}`;
+    const cached = this._hasEmitterLayersCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+
+    const spriteDef = this.getSpriteDefinition(spriteName, additional);
+    const textures = spriteDef?.textures as string[] | undefined;
+    let hasEmitter = false;
+    if (textures) {
+      for (let i = 0; i < textures.length; i++) {
+        const texName = textures[i];
+        if (!texName) continue;
+        const texDef = this.getTextureDefinition(texName);
+        if (texDef?.emitter) {
+          hasEmitter = true;
+          break;
+        }
+      }
+    }
+    this._hasEmitterLayersCache.set(cacheKey, hasEmitter);
+    return hasEmitter;
+  }
+
+  /**
+   * Pre-warms `_spriteDefCache`, `_textureDefCache`, and `_hasEmitterLayersCache`
+   * for standard fleet, abandoned ship, bullet, and food variants during startup
+   * so mid-game fleet entry does not trigger cold `css-select` scans.
+   */
+  prewarmCommonDefinitions(): void {
+    const colors = ["blue", "cyan", "green", "orange", "pink", "red", "yellow"];
+    const shipModes: string[][] = [["default"], ["default", "boost"]];
+    const defaultModes: string[][] = [["default"]];
+
+    for (let c = 0; c < colors.length; c++) {
+      const color = colors[c]!;
+      const shipName = `ship_${color}`;
+      for (let m = 0; m < shipModes.length; m++) {
+        this.spriteHasEmitters(shipName, shipModes[m]);
+        const def = this.getSpriteDefinition(shipName, shipModes[m]);
+        const textures = def?.textures as string[] | undefined;
+        if (textures) {
+          for (let t = 0; t < textures.length; t++) {
+            const texName = textures[t];
+            if (texName) this.getTextureDefinition(texName);
+          }
+        }
+      }
+
+      const otherNames = [
+        `ship_ab_${color}`,
+        `bullet_${color}`,
+        `fish_${color}`,
+      ];
+      for (let n = 0; n < otherNames.length; n++) {
+        const name = otherNames[n]!;
+        this.spriteHasEmitters(name, defaultModes[0]);
+        const def = this.getSpriteDefinition(name, defaultModes[0]);
+        const textures = def?.textures as string[] | undefined;
+        if (textures) {
+          for (let t = 0; t < textures.length; t++) {
+            const texName = textures[t];
+            if (texName) this.getTextureDefinition(texName);
+          }
+        }
+      }
+    }
   }
 
   /**
