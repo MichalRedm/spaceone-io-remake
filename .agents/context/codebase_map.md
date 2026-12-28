@@ -105,7 +105,8 @@ Pixi.js WebGL client application.
 | `Game.Engine/wwwroot/src/rendering/renderer.ts` | `Renderer` | PixiJS WebGL canvas setup, viewport scaling, layer containers (`pixi-layers`), and stage render passes. |
 | `Game.Engine/wwwroot/src/rendering/camera.ts` | `Camera` | Smooth camera following with lag-decay interpolation and viewport scaling. |
 | `Game.Engine/wwwroot/src/rendering/interpolator.ts` | `Interpolator` | Inter-tick entity kinematic interpolation and extrapolation between server network snapshots. |
-| `Game.Engine/wwwroot/src/rendering/atlasLoader.ts` | `preloadAllAssets` | Headless sprite atlas and asset preloading. |
+| `Game.Engine/wwwroot/src/rendering/atlasLoader.ts` | `preloadAllAssets` | Headless sprite atlas, text metrics prewarm, and asset preloading. |
+| `Game.Engine/wwwroot/src/rendering/fastContainers.ts` | `FastSwapContainer`, `FastParticleContainer` | O(1) swap-pop entity container and GPU-batched `SCREEN`-blended particle container bypassing `pixi-layers` per-particle sort. |
 | `Game.Engine/wwwroot/src/models/cache.ts` | `Cache` | Client-side mirrored entity store (`bodies`, `groups`) indexed by ID. |
 | `Game.Engine/wwwroot/src/models/textureLoader.ts` | `TextureLoader` | Pixi texture cache and sprite sheet coordinator. |
 | `Game.Engine/wwwroot/src/models/textureMap.ts` | `textureMap` | Coordinate offsets and frame mappings for sprite sheet textures. |
