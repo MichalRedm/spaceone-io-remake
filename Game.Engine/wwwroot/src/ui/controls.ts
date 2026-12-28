@@ -382,14 +382,24 @@ export const Controls: ControlsType = {
   ship: "ship_green",
 
   registerCanvas(canvas: HTMLCanvasElement): void {
+    let canvasRect: DOMRect | null = canvas.getBoundingClientRect();
+    const invalidateCanvasRect = () => {
+      canvasRect = null;
+    };
+    window.addEventListener("resize", invalidateCanvasRect);
+    window.addEventListener("scroll", invalidateCanvasRect, { passive: true });
+    document.addEventListener("fullscreenchange", invalidateCanvasRect);
+
     const getMousePos = (
       c: HTMLCanvasElement,
       { clientX, clientY }: MouseEvent,
     ) => {
-      const rect = c.getBoundingClientRect();
+      if (!canvasRect || canvasRect.width === 0 || canvasRect.height === 0) {
+        canvasRect = c.getBoundingClientRect();
+      }
       return {
-        x: clientX - rect.left,
-        y: clientY - rect.top,
+        x: clientX - canvasRect.left,
+        y: clientY - canvasRect.top,
       };
     };
     if (isMobile && nipple) {

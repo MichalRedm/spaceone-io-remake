@@ -17,6 +17,7 @@ export class Overlay {
   canvas: HTMLCanvasElement;
   /** Active custom overlay payload. */
   data: unknown;
+  private lastPlotlyVisible: boolean | null = null;
 
   /**
    * Constructs an Overlay controller.
@@ -44,12 +45,14 @@ export class Overlay {
   update(customData: unknown): void {
     this.data = customData;
 
-    if (this.plotly && this.plotly.used) {
-      if (this.container.plotly)
-        this.container.plotly.style.visibility = "visible";
-    } else {
-      if (this.container.plotly)
-        this.container.plotly.style.visibility = "hidden";
+    const shouldShow = Boolean(this.plotly && this.plotly.used);
+    if (shouldShow !== this.lastPlotlyVisible) {
+      this.lastPlotlyVisible = shouldShow;
+      if (this.container.plotly) {
+        this.container.plotly.style.visibility = shouldShow
+          ? "visible"
+          : "hidden";
+      }
     }
   }
 }
