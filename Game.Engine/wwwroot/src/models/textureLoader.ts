@@ -469,9 +469,9 @@ export class TextureLoader {
       }
       emitterLayer.renderedObject = owner;
       emitterLayer.emitterAnimType = animType;
-      emitterLayer.rotation = 0;
-      emitterLayer.spawnPos?.set(0, 0);
-      emitterLayer.ownerPos?.set(ownerX, ownerY);
+      emitterLayer.rotate(0);
+      emitterLayer.updateSpawnPos(0, 0);
+      emitterLayer.updateOwnerPos(ownerX, ownerY);
       (emitterLayer as unknown as { _spawnTimer?: number })._spawnTimer = 0;
       emitterLayer.emit = false;
       emitterLayer.resetPositionTracking();
@@ -491,7 +491,7 @@ export class TextureLoader {
     created.emitterAnimType = animType;
     created._poolKey = poolKey;
     created.init(particleTextures, cfgObj);
-    created.ownerPos?.set(ownerX, ownerY);
+    created.updateOwnerPos(ownerX, ownerY);
     created.emit = false;
     created.resetPositionTracking();
 
@@ -506,8 +506,8 @@ export class TextureLoader {
     ext.cleanup();
     ext.emit = false;
     ext.renderedObject = null;
-    ext.rotation = 0;
-    ext.ownerPos?.set(0, 0);
+    ext.rotate(0);
+    ext.updateOwnerPos(0, 0);
     ext.resetPositionTracking();
 
     const poolKey = ext._poolKey;
