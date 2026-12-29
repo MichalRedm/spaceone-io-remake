@@ -153,11 +153,16 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 | :--- | :--- | :--- |
 | `Game.Robots/Robot.cs` | `Robot` | Base bot agent; connects to game server via WebSocket, consumes world snapshots, and transmits control inputs. |
 | `Game.Robots/ContextRobot.cs` | `ContextRobot` : `Robot` | Context-steering bot; maps environment threats/desires to a radial `ContextRing` and blends steering behaviors. |
-| `Game.Robots/Framework/HumanoidBot.cs` | `HumanoidBot` : `Robot` | High-fidelity human-mimicking bot utilizing utility-based strategy swapping and simulated cursor movement. |
-| `Game.Robots/Framework/BotParameters.cs` | `BotParameters` | Configuration POCO for bot traits, skill levels, reaction times, and personality parameters. |
-| `Game.Robots/Framework/OffScreenTracker.cs` | `OffScreenTracker`, `TrackedEnemy` | Off-screen belief state tracking with time-based confidence decay and bullet origin backtracking. |
+| `Game.Robots/Framework/HumanoidBot.cs` | `HumanoidBot` : `Robot` | High-fidelity human-mimicking bot with smooth C1 skill curves, polar virtual cursor, shared zero-drop aiming/shooting, 24-ray kinematic steering, and trajectory-verified dashing. |
+| `Game.Robots/Framework/BotParameters.cs` | `BotParameters` | Smooth C1 skill-curve and playstyle parameter model (viewport dimensions, reaction latency, probabilistic dodging, dash gating, beginner cadence hesitation, and leader-hunt bias). |
+| `Game.Robots/Framework/VirtualCursor.cs` | `VirtualCursor` | Polar angular-velocity virtual cursor preventing origin-crossing on >120° flicks, with next-tick alignment prediction (`IsAimedAtNextTick`) and skill-scaled tremor. |
+| `Game.Robots/Framework/AimAndShootController.cs` | `AimAndShootController` | Shared pre-aim, kinematic lead, 2-tick `ShipWeaponVolley` spawn shot hold (`TryContinueShotHold`), tight firing alignment gates, beginner forward-arc gating, and shot-cadence hesitation controller. |
+| `Game.Robots/Framework/TacticalSteering.cs` | `TacticalSteering` | Zero-allocation 24-ray 600 ms kinematic rollout steering (real turn rate, speed dip, wall/anti-clump penalties) and trajectory-verified 3-phase defensive/surround dash engine. |
+| `Game.Robots/Framework/CruiseResult.cs` | `CruiseResult` | Value-type steering rollout result carrying optimal heading, predicted volley hits, threat ETA, and current-heading bullet danger. |
+| `Game.Robots/Framework/OffScreenTracker.cs` | `OffScreenTracker` | Off-screen belief state tracking with time-based confidence decay and bullet origin backtracking. |
+| `Game.Robots/Framework/TrackedEnemy.cs` | `TrackedEnemy` | Per-enemy belief state model storing certainty, estimated position/velocity, direct visibility, and ship count. |
 | `Game.Robots/Framework/InterceptionMath.cs` | `InterceptionMath` | Kinematic quadratic lead shooting and interception solver for predictive aiming. |
-| `Game.Robots/Strategies/` | `IStrategy`, `EngageStrategy`, `CruisingStrategy` | Utility-scored strategy implementations driving `HumanoidBot` execution phases. |
+| `Game.Robots/Strategies/` | `IStrategy`, `EngageStrategy`, `CruisingStrategy` | Utility-scored combat (`EngageStrategy`: unified dodging, retreat food harvest, defensive/offensive dash, mid-combat abandoned reclaim) and cruising (`CruisingStrategy`: leader hunt, travel boost, post-boost reclaim). |
 | `Game.Robots/Behaviors/` | `ContextBehavior`, `Advance`, `Dodge`, `Separation`, `StayInBounds` | Modular steering components calculating directional weights and danger vectors. |
 | `Game.Robots/Breeding/` | `RobotEvolutionController`, `RobotChromosome`, `RobotFitness` | Genetic algorithm tournament harness for evolving bot behavior weights. |
 | `Game.Robots/Senses/` | `SensorFleets`, `SensorFlock`, `SensorWeapons` | Spatial sensory perception layers filtering local radar targets. |

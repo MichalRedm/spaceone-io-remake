@@ -1,395 +1,522 @@
-namespace Game.Robots.Strategies
+namespace Game.Robots.Strategies;
+
+using Game.Robots.Framework;
+using System;
+using System.Numerics;
+
+/// <summary>
+/// Unified combat, smooth disengagement, 24-ray bullet dodging, trajectory-verified defensive
+/// breakout dashing, and selective offensive finisher dashing strategy.
+/// </summary>
+public class EngageStrategy : IStrategy
 {
-    using Game.Robots.Framework;
-    using System;
-    using System.Linq;
-    using System.Numerics;
+    private const float MaxEngageOffscreenDist = 540f;
+    private const float BulletActivationDist = 520f;
 
-    public class EngageStrategy : IStrategy
+    private uint _targetFleetId = 0;
+    private float _orbitSign = 0f;
+    private long _nextOrbitFlipTime = 0;
+
+    private long _dashCommitStart = 0;
+    private long _dashCommitUntil = 0;
+    private Vector2 _dashDir = Vector2.Zero;
+    private Vector2 _dashTarget = Vector2.Zero;
+    private long _lastOffDashTime = 0;
+
+    public float EvaluateUtility(HumanoidBot bot)
     {
-        private uint _targetFleetId = 0;
+        var myFleet = bot.SensorFleets.MyFleet;
+        if (myFleet == null || myFleet.Ships.Count == 0)
+            return -1f;
 
-        public float EvaluateUtility(HumanoidBot bot)
+        int myShips = myFleet.Ships.Count;
+        Vector2 myCenter = myFleet.Center;
+        TrackedEnemy bestEnemy = null;
+        float maxUtility = -1f;
+        float hysteresis = 0.22f * bot.Parameters.EngageUtilityMultiplier;
+
+        bool farFromLeader = bot.LeaderPosition.HasValue
+            && Vector2.DistanceSquared(myCenter, bot.LeaderPosition.Value) > 1800f * 1800f;
+
+        // Only engage enemies that are directly visible or recently tracked within Remake combat range.
+        foreach (var enemy in bot.OffScreenTracker.TrackedEnemies)
         {
-            var myFleet = bot.SensorFleets.MyFleet;
-            if (myFleet == null || myFleet.Ships.Count == 0) return -1f;
+            if (enemy.Certainty <= 0.05f) continue;
 
-            TrackedEnemy bestEnemy = null;
-            float maxUtility = -1f;
-            float hysteresis = 0.2f * bot.Parameters.EngageUtilityMultiplier;
+            float dist = Vector2.Distance(myCenter, enemy.EstimatedPosition);
+            bool eligible = enemy.IsDirectlyVisible || (enemy.Certainty >= 0.25f && dist <= MaxEngageOffscreenDist);
+            if (!eligible) continue;
 
-            // Evaluate both directly visible and tracked off-screen enemies
-            foreach (var enemy in bot.OffScreenTracker.TrackedEnemies)
+            // While actively hunting a distant leader, do not chase off-screen non-leader enemies.
+            if (farFromLeader
+                && !enemy.IsDirectlyVisible
+                && bot.Parameters.LeaderHuntTendency >= 0.70f
+                && (!bot.LeaderFleetID.HasValue || enemy.FleetID != bot.LeaderFleetID.Value))
             {
-                if (enemy.Certainty <= 0.05f) continue;
-
-                float distance = Vector2.Distance(myFleet.Center, enemy.EstimatedPosition);
-                if (distance > 1500f) continue;
-
-                // Unified combat utility scaled by certainty (1.0 = visible, decaying = off-screen)
-                float distanceUtility = 1.0f - (distance / 1500f);
-                
-                float ratio = (float)myFleet.Ships.Count / Math.Max(1, enemy.ShipCount);
-                float urgencyBonus = 0f;
-                if (ratio < 0.6f) urgencyBonus = 0.2f; // Threat!
-                else if (ratio > 1.5f) urgencyBonus = 0.2f; // Prey!
-
-                // King Hunt Bonus: Focus on the leader if hunting
-                float leaderBonus = 0f;
-                if (bot.LeaderFleetID.HasValue && enemy.FleetID == bot.LeaderFleetID.Value)
-                {
-                    leaderBonus = 0.35f * bot.Parameters.LeaderHuntTendency;
-                }
-                
-                float utility = (distanceUtility + urgencyBonus + leaderBonus) * bot.Parameters.EngageUtilityMultiplier * enemy.Certainty;
-
-                // If outmatched beyond retreat threshold, defer combat to EscapeStrategy
-                if (ratio < bot.Parameters.RetreatThreshold)
-                {
-                    utility *= 0.3f;
-                }
-
-                // Apply target lock hysteresis to prevent rapid switching between equal targets
-                if (_targetFleetId != 0 && enemy.FleetID == _targetFleetId)
-                {
-                    utility += hysteresis;
-                }
-
-                if (utility > maxUtility)
-                {
-                    maxUtility = utility;
-                    bestEnemy = enemy;
-                }
+                continue;
             }
 
-            // Also activate EngageStrategy purely for bullet dodging even if no enemies are close
-            // (Only for bots that actually notice and dodge bullets!)
-            if (bot.Parameters.BulletDodgeSkill > 0.15f)
-            {
-                var bullets = bot.SensorBullets.VisibleBullets;
-                bool hasIncomingBullets = bullets.Any(b => 
-                    b.Group?.Owner != myFleet.ID && 
-                    Vector2.Distance(b.Position, myFleet.Center) < 800f &&
-                    Vector2.Dot(b.Momentum, myFleet.Center - b.Position) > 0);
-                
-                if (hasIncomingBullets && maxUtility < bot.Parameters.EngageUtilityMultiplier)
-                {
-                    maxUtility = bot.Parameters.EngageUtilityMultiplier * 1.5f; // Prioritize combat/dodging movement
-                    if (bestEnemy == null)
-                    {
-                        bestEnemy = bot.OffScreenTracker.TrackedEnemies
-                            .OrderBy(e => Vector2.Distance(e.EstimatedPosition, myFleet.Center))
-                            .FirstOrDefault();
-                    }
-                }
-            }
+            float normDist = Math.Clamp(dist / MaxEngageOffscreenDist, 0f, 1f);
+            float distanceUtility = 1.0f - normDist;
 
-            _targetFleetId = bestEnemy?.FleetID ?? 0;
-            return maxUtility;
+            float ratio = (float)myShips / Math.Max(1, enemy.ShipCount);
+            float urgencyBonus = 0f;
+            if (ratio < 0.65f) urgencyBonus = 0.22f;
+            else if (ratio > 1.45f) urgencyBonus = 0.20f;
+
+            // Strong leader-hunt priority inside combat range.
+            float leaderBonus = 0f;
+            if (bot.LeaderFleetID.HasValue && enemy.FleetID == bot.LeaderFleetID.Value)
+                leaderBonus = 0.55f * bot.Parameters.LeaderHuntTendency;
+
+            float utility = (distanceUtility + urgencyBonus + leaderBonus) * bot.Parameters.EngageUtilityMultiplier * enemy.Certainty;
+
+            if (_targetFleetId != 0 && enemy.FleetID == _targetFleetId)
+                utility += hysteresis;
+
+            if (utility > maxUtility)
+            {
+                maxUtility = utility;
+                bestEnemy = enemy;
+            }
         }
 
-        private long _flickStartTime = 0;
-        private long _lastShotTime = 0;
-
-        private float _orbitSign = 0f;
-        private long _lastOrbitDecisionTime = 0;
-        private long _nextBulletScanTime = 0;
-        private Vector2 _activeDodgeImpulse = Vector2.Zero;
-        private long _activeDodgeStartTime = 0;
-        private long _activeDodgeUntil = 0;
-        private long _lastDefensiveDashTime = 0;
-        private long _flashDashUntil = 0;
-        private Vector2 _flashDashTarget = Vector2.Zero;
-
-        public void Execute(HumanoidBot bot)
+        // Activate combat/dodging when perceived enemy bullets are actively inbound.
+        if (bot.TacticalSteering.HasPerceivedThreats)
         {
-            var myFleet = bot.SensorFleets.MyFleet;
-            if (myFleet == null || myFleet.Ships.Count == 0) return;
-
-            if (_orbitSign == 0f)
+            var bullets = bot.SensorBullets.VisibleBullets;
+            bool hasInbound = false;
+            for (int i = 0; i < bullets.Count; i++)
             {
-                _orbitSign = (bot.FleetID % 2 == 0) ? 1.0f : -1.0f;
-            }
-
-            TrackedEnemy target = _targetFleetId != 0 ? bot.OffScreenTracker.Get(_targetFleetId) : null;
-            float distance = target != null ? Vector2.Distance(myFleet.Center, target.EstimatedPosition) : float.MaxValue;
-
-            Vector2 predictedPosition = Vector2.Zero;
-            if (target != null)
-            {
-                // Compute human-like aim point (kinematic interception for pros, direct at enemy + jitter for noobs)
-                predictedPosition = bot.ComputeHumanAimPoint(target.EstimatedPosition, target.EstimatedVelocity);
-            }
-
-            // 1. BULLET SCANNING & PERCEPTION CHECK:
-            // Humans periodically scan for incoming fire (perception check).
-            // Stronger players notice incoming fire with high reliability and react with fast latency and tight angles.
-            // Dodge Commitment: do not re-scan or interrupt if already committed to an active dodge maneuver.
-            float threateningBulletDist = float.MaxValue;
-            bool isCommittedToDodge = bot.GameTime < _activeDodgeUntil;
-
-            if (!isCommittedToDodge && bot.GameTime >= _nextBulletScanTime)
-            {
-                _nextBulletScanTime = bot.GameTime + 120; // Visual scan interval ~120ms
-
-                var bullets = bot.SensorBullets.VisibleBullets;
-                Game.API.Client.Body mostThreateningBullet = null;
-
-                foreach (var b in bullets)
+                var b = bullets[i];
+                if (b.Group == null || b.Group.Owner == myFleet.ID)
+                    continue;
+                Vector2 toMe = myCenter - b.Position;
+                if (toMe.LengthSquared() <= BulletActivationDist * BulletActivationDist
+                    && Vector2.Dot(b.Momentum, toMe) > 0f)
                 {
-                    if (b.Group?.Owner == myFleet.ID) continue;
-                    var toBullet = b.Position - myFleet.Center;
-                    float dist = toBullet.Length();
-
-                    if (dist < 800f && Vector2.Dot(b.Momentum, -toBullet) > 0) // Bullet incoming towards fleet
-                    {
-                        if (dist < threateningBulletDist)
-                        {
-                            threateningBulletDist = dist;
-                            mostThreateningBullet = b;
-                        }
-                    }
-                }
-
-                if (mostThreateningBullet != null)
-                {
-                    // Probabilistic perception check
-                    bool noticed = Random.Shared.NextDouble() < bot.Parameters.BulletDodgeProbability;
-                    if (noticed)
-                    {
-                        var toBullet = mostThreateningBullet.Position - myFleet.Center;
-                        var perpB = Vector2.Normalize(new Vector2(-mostThreateningBullet.Momentum.Y, mostThreateningBullet.Momentum.X));
-
-                        // Hysteresis & Momentum Alignment:
-                        // If the fleet already has momentum, dodge along existing movement to avoid jarring 180-degree reversals.
-                        if (myFleet.Momentum.LengthSquared() > 0.05f)
-                        {
-                            if (Vector2.Dot(perpB, myFleet.Momentum) < 0)
-                            {
-                                perpB = -perpB;
-                            }
-                        }
-                        else
-                        {
-                            // If stationary, break symmetry consistently using cross-track offset
-                            if (Vector2.Dot(perpB, -toBullet) < 0)
-                            {
-                                perpB = -perpB;
-                            }
-                        }
-
-                        // Apply human angular error in dodge direction
-                        if (bot.Parameters.BulletDodgeAngularError > 0.01f)
-                        {
-                            float errAngle = (float)(Random.Shared.NextDouble() * 2.0 - 1.0) * bot.Parameters.BulletDodgeAngularError;
-                            float cos = MathF.Cos(errAngle);
-                            float sin = MathF.Sin(errAngle);
-                            perpB = new Vector2(perpB.X * cos - perpB.Y * sin, perpB.X * sin + perpB.Y * cos);
-                        }
-
-                        // Dodge strength scales up with skill level: 5.5 (noobs) to 9.5 (pros)
-                        float dodgeStrength = 5.5f + 4.0f * bot.Parameters.BulletDodgeSkill;
-                        float weight = Math.Clamp(1.0f - (threateningBulletDist / 800f), 0.25f, 1.0f);
-                        _activeDodgeImpulse = perpB * (weight * weight * dodgeStrength);
-                        
-                        // Stronger players react much faster:
-                        long latency = (long)(bot.Parameters.ReactionLatencyMs * (0.60f - 0.25f * bot.Parameters.SkillLevel));
-                        _activeDodgeStartTime = bot.GameTime + Math.Max(35, latency);
-                        _activeDodgeUntil = _activeDodgeStartTime + 350; // Committed evasion burst duration (~350ms)
-                        _nextBulletScanTime = _activeDodgeUntil + 120; // Refractory period before scanning for next dodge
-                    }
+                    hasInbound = true;
+                    break;
                 }
             }
 
-            bool isDodging = bot.GameTime >= _activeDodgeStartTime && bot.GameTime < _activeDodgeUntil && _activeDodgeImpulse != Vector2.Zero;
-
-            // 2. DEFENSIVE DASH AGAINST INCOMING FIRE (FLASH DODGE):
-            // Stronger players (SkillLevel >= 0.35) execute a quick boost sideways to flash-dodge lethal volleys
-            bool canDefensiveDash = bot.CanBoost 
-                && bot.Parameters.DefensiveDashEnabled
-                && bot.Parameters.SkillLevel >= 0.35f
-                && (bot.GameTime - _lastDefensiveDashTime > 1200)
-                && myFleet.Ships.Count >= bot.Parameters.MinimumShipsToDefensiveDash;
-
-            if (isDodging && canDefensiveDash && threateningBulletDist < 450f && bot.GameTime >= _flashDashUntil)
+            if (hasInbound && maxUtility < bot.Parameters.EngageUtilityMultiplier * 1.4f)
             {
-                bool hesitates = bot.Parameters.BoostHesitancy > 0.001f && (Random.Shared.NextDouble() < bot.Parameters.BoostHesitancy);
-                if (!hesitates)
+                maxUtility = bot.Parameters.EngageUtilityMultiplier * 1.5f;
+                if (bestEnemy == null)
                 {
-                    var dodgeVector = Vector2.Normalize(_activeDodgeImpulse);
-                    var projectedPos = myFleet.Center + dodgeVector * 650f;
-                    bool isDashSafe = MathF.Abs(projectedPos.X) < bot.EffectiveWorldSize - 350f 
-                                   && MathF.Abs(projectedPos.Y) < bot.EffectiveWorldSize - 350f;
-
-                    if (isDashSafe)
+                    float bestDistSq = float.MaxValue;
+                    foreach (var enemy in bot.OffScreenTracker.TrackedEnemies)
                     {
-                        _flashDashTarget = projectedPos;
-                        _flashDashUntil = bot.GameTime + 220; // Committed window to flick and boost
-                    }
-                }
-            }
-
-            bool isFlashDashing = bot.GameTime < _flashDashUntil && _flashDashTarget != Vector2.Zero;
-            if (isFlashDashing)
-            {
-                bot.Cursor.SetTarget(_flashDashTarget, speed: bot.Parameters.FlickAimSpeed);
-                if (bot.CanBoost && (bot.Cursor.IsAimedAt(_flashDashTarget, 0.45f) || (bot.GameTime - (_flashDashUntil - 220) > 120)))
-                {
-                    bot.Boost();
-                    _lastDefensiveDashTime = bot.GameTime;
-                    _flashDashUntil = 0;
-                    _flashDashTarget = Vector2.Zero;
-                    isFlashDashing = false;
-                }
-            }
-
-            // 3. OFFENSIVE DASH (KILLER INSTINCT):
-            // Only players with offensive dash enabled (intermediate/pro) execute aggressive forward dashes
-            bool canOffensiveDash = bot.CanBoost 
-                && bot.Parameters.OffensiveDashEnabled
-                && myFleet.Ships.Count >= bot.Parameters.MinimumShipsToOffensiveDash;
-
-            if (target != null && canOffensiveDash && target.Certainty > 0.7f && distance > 180f && distance < 950f)
-            {
-                // Check boost hesitancy
-                bool hesitates = bot.Parameters.BoostHesitancy > 0.001f && (Random.Shared.NextDouble() < bot.Parameters.BoostHesitancy);
-                if (!hesitates)
-                {
-                    bool isSmallEnemy = target.ShipCount <= 5;
-                    bool hasDecisiveAdvantage = myFleet.Ships.Count >= target.ShipCount * 1.2f;
-                    bool isEnemyFleeing = Vector2.Dot(target.EstimatedVelocity, target.EstimatedPosition - myFleet.Center) > 0;
-
-                    // Ensure the dash won't propel us out of the arena into the danger zone
-                    var toEnemy = Vector2.Normalize(target.EstimatedPosition - myFleet.Center);
-                    var projectedPos = myFleet.Center + toEnemy * 700f;
-                    bool isDashSafe = MathF.Abs(projectedPos.X) < bot.EffectiveWorldSize - 350f 
-                                   && MathF.Abs(projectedPos.Y) < bot.EffectiveWorldSize - 350f;
-
-                    if (isDashSafe && (isSmallEnemy || hasDecisiveAdvantage || (isEnemyFleeing && myFleet.Ships.Count >= 4)))
-                    {
-                        bot.Cursor.SetTarget(predictedPosition, speed: bot.Parameters.FlickAimSpeed);
-                        if (bot.Cursor.IsAimedAt(predictedPosition, bot.Parameters.FiringAngleTolerance))
+                        float dSq = Vector2.DistanceSquared(enemy.EstimatedPosition, myCenter);
+                        if (dSq < bestDistSq)
                         {
-                            bot.Boost();
+                            bestDistSq = dSq;
+                            bestEnemy = enemy;
                         }
                     }
                 }
             }
+        }
 
-            // 4. AIMING & SHOOTING PHASE:
-            // When shot is almost ready (CooldownShoot <= 0.15f) or ready (CanShoot), move mouse onto opponent
-            bool isAimingToShoot = target != null 
-                && !isFlashDashing 
-                && (bot.CanShoot || bot.CooldownShoot <= 0.15f || (bot.GameTime - _lastShotTime < 40));
+        _targetFleetId = bestEnemy?.FleetID ?? 0;
+        return maxUtility;
+    }
 
-            if (isAimingToShoot)
+    public void Execute(HumanoidBot bot)
+    {
+        var myFleet = bot.SensorFleets.MyFleet;
+        if (myFleet == null || myFleet.Ships.Count == 0)
+            return;
+
+        if (_orbitSign == 0f)
+            _orbitSign = (bot.FleetID % 2 == 0) ? 1f : -1f;
+
+        int myShips = myFleet.Ships.Count;
+        Vector2 myCenter = myFleet.Center;
+
+        // Priority 1: Active dash commit window (hold flick toward verified dash vector until Boost fires).
+        if (_dashCommitUntil > bot.GameTime && _dashTarget != Vector2.Zero)
+        {
+            bot.Cursor.SetTarget(_dashTarget, speed: bot.Parameters.FlickAimSpeed);
+            if (bot.CanBoost && (bot.Cursor.IsAimedAtNextTick(bot.GameTime, _dashTarget, 0.38f) || bot.GameTime >= _dashCommitStart + 80))
             {
-                if (_flickStartTime == 0)
-                {
-                    _flickStartTime = bot.GameTime;
-                }
+                bot.TriggerBoost(_dashDir);
+                _dashCommitUntil = 0;
+            }
+            return;
+        }
 
-                Vector2 aimTarget = predictedPosition;
+        TrackedEnemy target = _targetFleetId != 0 ? bot.OffScreenTracker.Get(_targetFleetId) : null;
+        float dist = target != null ? Vector2.Distance(myCenter, target.EstimatedPosition) : float.MaxValue;
 
-                // Cursor tracking speed (snappy wrist flick for pros, slower tracking for noobs)
-                bot.Cursor.SetTarget(aimTarget, speed: bot.Parameters.FlickAimSpeed);
+        // Priority 2: Compute desired tactical interest vector (smooth retreat -> spacing -> orbit -> pursuit).
+        Vector2 desiredDir = myFleet.Momentum.LengthSquared() > 1e-6f
+            ? Vector2.Normalize(myFleet.Momentum)
+            : new Vector2(MathF.Cos(bot.Cursor.CurrentAngle), MathF.Sin(bot.Cursor.CurrentAngle));
 
-                long flickDuration = bot.GameTime - _flickStartTime;
-                long maxFlickWait = Math.Max(60, (long)(bot.Parameters.ReactionLatencyMs * 0.6f));
+        Vector2 leaderBiasDir = Vector2.Zero;
+        float leaderBiasWeight = 0f;
+        bool extremeRetreat = false;
 
-                // Fire when crosshair aligns on target (using skill-scaled angle tolerance) or max wait elapsed
-                if (bot.CanShoot && (bot.Cursor.IsAimedAt(predictedPosition, bot.Parameters.FiringAngleTolerance) || flickDuration > maxFlickWait))
-                {
-                    bot.ShootAt(predictedPosition);
-                    _lastShotTime = bot.GameTime;
-                }
+        if (target != null && dist > 1e-3f)
+        {
+            Vector2 toEnemy = (target.EstimatedPosition - myCenter) / dist;
+            float ratio = (float)myShips / Math.Max(1, target.ShipCount);
+
+            if (dist < 420f && bot.GameTime >= _nextOrbitFlipTime)
+            {
+                _nextOrbitFlipTime = bot.GameTime + 1800L + (long)(Random.Shared.NextDouble() * 1400.0);
+                float flipChance = Math.Clamp(0.28f + 0.30f * (1f - bot.Parameters.SkillLevel), 0.20f, 0.58f);
+                if (Random.Shared.NextDouble() < flipChance)
+                    _orbitSign = -_orbitSign;
+            }
+
+            Vector2 tangent = new Vector2(-toEnemy.Y * _orbitSign, toEnemy.X * _orbitSign);
+
+            // Smooth extreme survival retreat (1 ship vs >=3, or 2 ships vs >=10).
+            extremeRetreat = (myShips == 1 && target.ShipCount >= 3 && dist < 440f)
+                || (myShips <= 2 && target.ShipCount >= 10 && dist < 380f);
+
+            float radial;
+            float tangWeight;
+            if (extremeRetreat)
+            {
+                radial = -0.92f;
+                tangWeight = 0.28f;
             }
             else
             {
-                // 5. MANEUVER & PURSUIT PHASE:
-                _flickStartTime = 0;
+                float desiredDist;
+                if (ratio >= 1.35f)
+                    desiredDist = bot.Parameters.PursuitDistance * 0.85f;
+                else if (ratio >= 0.75f)
+                    desiredDist = bot.Parameters.SafeDistance;
+                else
+                    desiredDist = bot.Parameters.SafeDistance * BotParameters.Lerp(1.15f, 1.45f, bot.Parameters.KitingSkill);
 
-                Vector2 moveDir = new Vector2(1, 0);
-                
-                if (target != null)
+                radial = Math.Clamp((dist - desiredDist) / 140f, -0.85f, 0.90f);
+
+                // Complete beginners charge eagerly toward targets (anti-clump floor in TacticalSteering still applies).
+                if (bot.Parameters.SkillLevel < 0.25f)
+                    radial = Math.Clamp(radial + 0.45f, -0.25f, 0.95f);
+
+                tangWeight = MathF.Max(0.25f, 1f - MathF.Abs(radial) * 0.65f);
+            }
+
+            Vector2 combined = toEnemy * radial + tangent * tangWeight;
+            if (combined.LengthSquared() > 1e-6f)
+                desiredDir = Vector2.Normalize(combined);
+
+            // Fighting-while-advancing bias toward the arena leader when not outmatched.
+            if (bot.LeaderPosition.HasValue
+                && bot.LeaderFleetID.HasValue
+                && target.FleetID != bot.LeaderFleetID.Value
+                && ratio >= 0.80f
+                && bot.Parameters.LeaderHuntTendency > 0.50f)
+            {
+                Vector2 toLeader = bot.LeaderPosition.Value - myCenter;
+                float toLeaderDistSq = toLeader.LengthSquared();
+                if (toLeaderDistSq > 1f)
                 {
-                    float ratio = (float)myFleet.Ships.Count / Math.Max(1, target.ShipCount);
-                    var toEnemy = target.EstimatedPosition - myFleet.Center;
-                    if (toEnemy != Vector2.Zero)
-                    {
-                        // Symmetry breaking: dynamically select and periodically reverse orbit direction in close combat
-                        if (distance < 700f && (bot.GameTime - _lastOrbitDecisionTime > 1800))
-                        {
-                            _lastOrbitDecisionTime = bot.GameTime;
-                            float flipChance = Math.Clamp(0.25f + 0.35f * (1.0f - bot.Parameters.SkillLevel), 0.15f, 0.60f);
-                            if (Random.Shared.NextDouble() < flipChance)
-                            {
-                                _orbitSign = -_orbitSign;
-                            }
-                        }
-
-                        var perp = new Vector2(-toEnemy.Y * _orbitSign, toEnemy.X * _orbitSign); // Dynamic tangent
-
-                        float radialWeight;
-                        float tangentialWeight;
-
-                        if (bot.Parameters.SkillLevel < 0.35f)
-                        {
-                            // Beginners charge aggressively but with small tangential bias to avoid perfect linear head-ons
-                            radialWeight = 0.85f;
-                            tangentialWeight = 0.25f;
-                        }
-                        else
-                        {
-                            // Intermediate and pro players: tactical spacing and kiting based on fleet ratio
-                            float retreatThreshold = Math.Clamp(0.3f + 0.5f * bot.Parameters.SkillLevel, 0.4f, 0.85f);
-                            radialWeight = Math.Clamp((ratio - retreatThreshold) * 2.0f, -1.0f, 1.0f);
-                            tangentialWeight = 1.0f - Math.Abs(radialWeight);
-
-                            // If the enemy is too far away, add a forward bias to get into engagement range
-                            if (distance > bot.Parameters.PursuitDistance && radialWeight > -0.5f)
-                            {
-                                radialWeight = Math.Max(radialWeight, 0.6f);
-                                tangentialWeight = 1.0f - Math.Abs(radialWeight);
-                            }
-                        }
-
-                        var radialVec = Vector2.Normalize(toEnemy) * radialWeight;
-                        var tangVec = Vector2.Normalize(perp) * tangentialWeight;
-
-                        moveDir = Vector2.Normalize(radialVec + tangVec);
-
-                        // Organic steering noise: break smooth consistency and lockstep orbits
-                        if (bot.Parameters.SteeringNoiseAmplitude > 0.01f)
-                        {
-                            float noiseTime = bot.GameTime * 0.003f + (bot.FleetID * 19.17f);
-                            float wanderAngle = (MathF.Sin(noiseTime) + MathF.Sin(noiseTime * 2.3f) * 0.5f) * bot.Parameters.SteeringNoiseAmplitude;
-                            float cos = MathF.Cos(wanderAngle);
-                            float sin = MathF.Sin(wanderAngle);
-                            moveDir = new Vector2(moveDir.X * cos - moveDir.Y * sin, moveDir.X * sin + moveDir.Y * cos);
-                        }
-                    }
+                    leaderBiasDir = toLeader / MathF.Sqrt(toLeaderDistSq);
+                    float baseBias = toLeaderDistSq > 1800f * 1800f ? 0.38f : 0.25f;
+                    leaderBiasWeight = baseBias * bot.Parameters.LeaderHuntTendency;
                 }
-
-                // Apply active dodge impulse with smooth sinusoidal bell-curve envelope
-                if (isDodging)
-                {
-                    float duration = Math.Max(1, _activeDodgeUntil - _activeDodgeStartTime);
-                    float progress = Math.Clamp((float)(bot.GameTime - _activeDodgeStartTime) / duration, 0f, 1f);
-                    float envelope = MathF.Sin(progress * MathF.PI); // Smooth bell curve (0 -> 1 -> 0)
-                    moveDir = Vector2.Normalize(moveDir + _activeDodgeImpulse * envelope);
-                }
-
-                // Blend with danger zone repulsion so we never maneuver out of bounds
-                Vector2 repulsion = bot.GetDangerZoneRepulsion();
-                if (repulsion != Vector2.Zero)
-                {
-                    moveDir = Vector2.Normalize(moveDir * 0.5f + Vector2.Normalize(repulsion) * 1.0f);
-                }
-
-                var moveTarget = bot.ClampToSafePlayableArea(myFleet.Center + moveDir * 600f);
-                bot.Cursor.SetTarget(moveTarget, speed: bot.Parameters.CruisingSpeed);
             }
         }
+
+        CruiseResult cruise = bot.TacticalSteering.EvaluateCruise(
+            bot,
+            desiredDir,
+            interestWeight: 1.0f,
+            primaryTarget: target,
+            leaderBiasDir: leaderBiasDir,
+            leaderBiasWeight: leaderBiasWeight);
+
+        // Priority 3: Trajectory-verified defensive / surround breakout dash.
+        if (!bot.AimController.IsConfirmingShot
+            && bot.TacticalSteering.TryEvaluateDefensiveDash(bot, in cruise, out Vector2 defDashDir))
+        {
+            StartDashCommit(bot, myCenter, defDashDir);
+            return;
+        }
+
+        // Priority 4: Selective offensive finisher dash (only when clean, safe, and post-split stays dominant).
+        if (!bot.AimController.IsConfirmingShot
+            && target != null
+            && target.IsDirectlyVisible
+            && bot.CanBoost
+            && bot.Parameters.OffensiveDashEnabled
+            && myShips >= bot.Parameters.MinimumShipsToOffensiveDash
+            && (myShips / 2) >= target.ShipCount * 1.1f
+            && dist > 160f && dist < 390f
+            && !cruise.HasActiveBulletThreat
+            && bot.GameTime - _lastOffDashTime > 2600)
+        {
+            bool isTargetFleeing = Vector2.Dot(target.EstimatedVelocity, target.EstimatedPosition - myCenter) > 0f;
+            bool worthwhile = target.ShipCount <= 6 || myShips >= target.ShipCount * 2.2f || isTargetFleeing;
+            if (worthwhile && (bot.Parameters.BoostHesitancy <= 0.001f || Random.Shared.NextDouble() >= bot.Parameters.BoostHesitancy))
+            {
+                Vector2 toTarget = (target.EstimatedPosition - myCenter) / dist;
+                Vector2 proj = myCenter + toTarget * 340f;
+                float safeEdge = MathF.Max(100f, bot.EffectiveWorldSize - 260f);
+                if (MathF.Abs(proj.X) < safeEdge && MathF.Abs(proj.Y) < safeEdge)
+                {
+                    Vector2 intercept = InterceptionMath.CalculateInterceptPoint(
+                        myCenter,
+                        bot.EffectiveBulletSpeed,
+                        target.EstimatedPosition,
+                        target.EstimatedVelocity);
+                    Vector2 dashVec = intercept - myCenter;
+                    if (!float.IsFinite(dashVec.X) || !float.IsFinite(dashVec.Y) || dashVec.LengthSquared() < 1e-4f)
+                        dashVec = toTarget;
+                    else
+                        dashVec = Vector2.Normalize(dashVec);
+
+                    _lastOffDashTime = bot.GameTime;
+                    StartDashCommit(bot, myCenter, dashVec);
+                    return;
+                }
+            }
+        }
+
+        // Priority 5: 1–2 tick pre-aim & zero-drop shot with urgent dodge protection for skilled bots.
+        bool urgentDodge = cruise.HasActiveBulletThreat
+            && cruise.SoonestThreatMs < 230f
+            && cruise.MaxBulletDangerOnCurrentHeading >= 3.0f
+            && bot.Parameters.SkillLevel >= 0.55f;
+
+        // Priority 5a: During extreme survival retreat, harvest visible food/abandoned orbs in the forward escape cone.
+        if (extremeRetreat
+            && !urgentDodge
+            && TryFindForwardEscapeOrb(bot, myCenter, cruise.BestDirection, 290f, out Vector2 escOrbPos, out Vector2 escOrbVel))
+        {
+            if (bot.AimController.TryAimAndShoot(
+                bot,
+                escOrbPos,
+                escOrbVel,
+                myFleet.Momentum,
+                usePredictiveLead: true,
+                extraTolerance: 0.05f,
+                allowAbort: true,
+                deferForUrgentDodge: true))
+            {
+                return;
+            }
+        }
+
+        // Priority 5b: Opportunistic mid-combat dense abandoned-cluster reclaim.
+        bool ownAbandonImmune = bot.LastBoostTime > 0 && (bot.GameTime - bot.LastBoostTime) < bot.AbandonBufferMs + 60;
+        if (!urgentDodge
+            && !ownAbandonImmune
+            && bot.Parameters.ReclaimAbandonedSkill >= 0.35f
+            && myShips < 22
+            && (target == null || dist > 190f)
+            && TryFindAbandonedCluster(bot, myCenter, 280f, out Vector2 midClusterPos, out Vector2 midClusterVel, out int midClusterCount)
+            && midClusterCount >= 3)
+        {
+            if (bot.AimController.TryAimAndShoot(
+                bot,
+                midClusterPos,
+                midClusterVel,
+                myFleet.Momentum,
+                usePredictiveLead: true,
+                extraTolerance: 0.04f,
+                allowAbort: true,
+                deferForUrgentDodge: true))
+            {
+                return;
+            }
+        }
+
+        // Priority 5c: Combat shot against primary target.
+        if (target != null && dist <= MathF.Min(bot.EffectiveBulletRange * 0.95f, 580f))
+        {
+            bool aiming = bot.AimController.TryAimAndShoot(
+                bot,
+                target.EstimatedPosition,
+                target.EstimatedVelocity,
+                myFleet.Momentum,
+                usePredictiveLead: true,
+                extraTolerance: 0f,
+                allowAbort: false,
+                deferForUrgentDodge: urgentDodge);
+
+            if (aiming)
+                return;
+        }
+
+        // Priority 5d: Post-defensive-dash abandoned-ship reclaim when safe.
+        if (!cruise.HasActiveBulletThreat
+            && (target == null || dist > 360f)
+            && bot.Parameters.ReclaimAbandonedSkill >= 0.15f
+            && bot.LastBoostTime > 0
+            && (bot.GameTime - bot.LastBoostTime) >= bot.AbandonBufferMs + 60
+            && (bot.GameTime - bot.LastBoostTime) <= 3400)
+        {
+            if (TryFindAbandonedCluster(bot, myCenter, 460f, out Vector2 clusterPos, out Vector2 clusterVel, out _))
+            {
+                if (bot.AimController.TryAimAndShoot(
+                    bot,
+                    clusterPos,
+                    clusterVel,
+                    myFleet.Momentum,
+                    usePredictiveLead: true,
+                    extraTolerance: 0.08f,
+                    allowAbort: true,
+                    deferForUrgentDodge: true))
+                {
+                    return;
+                }
+            }
+        }
+
+        // Priority 6: Apply smooth context-steered navigation.
+        float moveSpeed = cruise.HasActiveBulletThreat
+            ? MathF.Max(bot.Parameters.CruisingSpeed, bot.Parameters.FlickAimSpeed * 0.78f)
+            : bot.Parameters.CruisingSpeed;
+        Vector2 moveTarget = bot.ClampToSafePlayableArea(myCenter + cruise.BestDirection * 380f);
+        bot.Cursor.SetTarget(moveTarget, speed: moveSpeed);
+    }
+
+    private void StartDashCommit(HumanoidBot bot, Vector2 myCenter, Vector2 dir)
+    {
+        if (!float.IsFinite(dir.X) || !float.IsFinite(dir.Y) || dir.LengthSquared() < 1e-6f)
+            return;
+
+        _dashDir = Vector2.Normalize(dir);
+        _dashTarget = myCenter + _dashDir * 350f;
+        _dashCommitStart = bot.GameTime;
+        _dashCommitUntil = bot.GameTime + 140;
+        bot.Cursor.SetTarget(_dashTarget, speed: bot.Parameters.FlickAimSpeed);
+    }
+
+    private static bool TryFindForwardEscapeOrb(
+        HumanoidBot bot,
+        Vector2 myCenter,
+        Vector2 escapeDir,
+        float maxRange,
+        out Vector2 orbPos,
+        out Vector2 orbVel)
+    {
+        orbPos = Vector2.Zero;
+        orbVel = Vector2.Zero;
+        if (!float.IsFinite(escapeDir.X) || !float.IsFinite(escapeDir.Y) || escapeDir.LengthSquared() < 1e-4f)
+            return false;
+
+        Vector2 normEscape = Vector2.Normalize(escapeDir);
+        float safeLimit = MathF.Max(100f, bot.EffectiveWorldSize - 260f);
+        float minRangeSq = 15f * 15f;
+        float maxRangeSq = maxRange * maxRange;
+
+        bool SearchList(System.Collections.Generic.IReadOnlyList<Game.Robots.Models.Ship> list, out Vector2 bestPos, out Vector2 bestVel)
+        {
+            bestPos = Vector2.Zero;
+            bestVel = Vector2.Zero;
+            float bestDistSq = float.MaxValue;
+            bool found = false;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                var item = list[i];
+                if (!float.IsFinite(item.Position.X) || !float.IsFinite(item.Position.Y))
+                    continue;
+                if (!bot.IsPointInViewport(item.Position, margin: 40f)
+                    || MathF.Abs(item.Position.X) >= safeLimit
+                    || MathF.Abs(item.Position.Y) >= safeLimit)
+                {
+                    continue;
+                }
+
+                Vector2 toOrb = item.Position - myCenter;
+                float dSq = toOrb.LengthSquared();
+                if (dSq < minRangeSq || dSq > maxRangeSq || dSq >= bestDistSq)
+                    continue;
+
+                float dot = Vector2.Dot(toOrb / MathF.Sqrt(dSq), normEscape);
+                if (dot <= 0.65f)
+                    continue;
+
+                bestDistSq = dSq;
+                bestPos = item.Position;
+                bestVel = float.IsFinite(item.Momentum.X) && float.IsFinite(item.Momentum.Y)
+                    ? item.Momentum
+                    : Vector2.Zero;
+                found = true;
+            }
+
+            return found;
+        }
+
+        if (SearchList(bot.SensorAbandoned.AllVisibleAbandoned, out orbPos, out orbVel))
+            return true;
+
+        return SearchList(bot.SensorFish.AllVisibleFish, out orbPos, out orbVel);
+    }
+
+    private static bool TryFindAbandonedCluster(
+        HumanoidBot bot,
+        Vector2 myCenter,
+        float maxRange,
+        out Vector2 clusterCenter,
+        out Vector2 clusterVel,
+        out int clusterCount)
+    {
+        clusterCenter = Vector2.Zero;
+        clusterVel = Vector2.Zero;
+        clusterCount = 0;
+
+        var abandoned = bot.SensorAbandoned.AllVisibleAbandoned;
+        if (abandoned.Count == 0)
+            return false;
+
+        var ownSprite = bot.GetAbandonedSpriteForOwnFleet();
+        float maxRangeSq = maxRange * maxRange;
+        int seedIdx = -1;
+        float bestScore = float.MaxValue;
+
+        for (int i = 0; i < abandoned.Count; i++)
+        {
+            var a = abandoned[i];
+            if (!bot.IsPointInViewport(a.Position, margin: 40f)) continue;
+            float dSq = Vector2.DistanceSquared(a.Position, myCenter);
+            if (dSq > maxRangeSq) continue;
+            // Strongly prefer own recently dropped abandoned ships.
+            float score = a.Sprite == ownSprite ? dSq * 0.35f : dSq;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                seedIdx = i;
+            }
+        }
+
+        if (seedIdx < 0)
+            return false;
+
+        Vector2 seedPos = abandoned[seedIdx].Position;
+        Vector2 sumPos = Vector2.Zero;
+        Vector2 sumVel = Vector2.Zero;
+        int count = 0;
+        const float clusterRadSq = 110f * 110f;
+
+        for (int i = 0; i < abandoned.Count; i++)
+        {
+            var a = abandoned[i];
+            if (Vector2.DistanceSquared(a.Position, seedPos) <= clusterRadSq)
+            {
+                sumPos += a.Position;
+                sumVel += a.Momentum;
+                count++;
+            }
+        }
+
+        if (count == 0)
+            return false;
+
+        clusterCenter = sumPos / count;
+        clusterVel = sumVel / count;
+        clusterCount = count;
+        return true;
     }
 }

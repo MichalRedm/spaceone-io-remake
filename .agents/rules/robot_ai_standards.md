@@ -36,6 +36,8 @@ public Vector2 ComputeSteeringHeading(ContextMap context)
 | **Monolithic bot logic inside `Tick()`** | Unmaintainable, difficult to unit test, and impossible to breed with genetic algorithms. | Decompose behaviors into modular sensory components, context maps, and targeting rules. |
 | **Instantaneous direction changes** | Makes bot movement look robotic and unrealistic compared to human fleet physics. | Apply turn-rate limits and angular acceleration smoothing to bot target vectors. |
 | **Unbounded sensory search radius** | Causes performance bottlenecks when hundreds of bots query the entire map. | Bound sensor visibility to practical field-of-view and spatial index envelopes. |
+| **Cartesian `Vector2.Lerp` cursor & early turn-back after `ShootAt`** | Causes cursor paths to cross `(0,0)` on >120° flicks, lets `Player.SetControl` overwrite `AimTarget` before `T0`, and twists bullets off target during the 2-tick `ShipWeaponVolley` spawn pipeline (`T0` resets `CooldownShoot` and creates `ShipWeaponVolley`; `T0+1` runs `ShipWeaponVolley.Think()` reading `Fleet.AimTarget`). | Use polar angular interpolation (`VirtualCursor`), check alignment via `IsAimedAtNextTick` with tight `FiringAngleTolerance`, and hold aim via `TryContinueShotHold` through both `T0` cooldown reset and `T0+1` volley spawn (`AimAndShootController`). |
+| **Unverified defensive/surround dashes on small fleets** | Splits fleets into incoming volleys or drains 4–6 ship fleets against tiny scouts without reclaiming abandoned ships. | Verify 24-ray post-split boost trajectories (`TacticalSteering`), enforce minimum fleet/enemy mass thresholds, and reclaim own abandoned clusters once `AbandonBufferMs` expires. |
 
 ---
 
