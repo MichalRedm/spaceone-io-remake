@@ -12,6 +12,18 @@
 import { Vector2 } from "../math/vector2";
 
 /**
+ * Tuning constants for exponential error-offset smoothing on snapshot reconciliation.
+ */
+export const INTERPOLATOR_CONSTANTS = {
+  /** Exponential decay time constant (ms) for positional reconciliation error. */
+  POSITION_ERROR_TAU_MS: 55,
+  /** Maximum positional discrepancy (World units) to smooth; larger jumps snap immediately. */
+  MAX_SMOOTH_ERROR_DISTANCE: 250,
+  /** Cutoff duration (ms) beyond ~8 time constants where decay is negligible. */
+  ERROR_CUTOFF_MS: 450,
+} as const;
+
+/**
  * Projected 2D spatial point with heading angle in radians.
  */
 export interface ProjectedPoint {
@@ -43,6 +55,8 @@ export interface InterpolableObject {
   Position?: Vector2 | { x: number; y: number };
   /** Reused projection container. */
   projectedPoint?: ProjectedPoint;
+  /** Authoritative timestamp matching the cached `projectedPoint` to avoid duplicate per-frame projection. */
+  lastProjectedTime?: number;
   /** Previous frame snapshot for smoothing. */
   previous?:
     | {
@@ -51,6 +65,10 @@ export interface InterpolableObject {
         obsolete?: number;
       }
     | false;
+  /** Residual position error (World units) captured when a new snapshot arrives. */
+  errorOffset?: { x: number; y: number };
+  /** Authoritative timestamp (ms) when `errorOffset` was recorded. */
+  errorStartTime?: number;
 }
 
 /**
@@ -104,18 +122,50 @@ export class Interpolator {
   }
 
   /**
-   * Projects an entity forward in time from its definition timestamp using linear momentum and angular velocity.
+   * Projects an entity forward in time from its definition timestamp using linear momentum and angular velocity,
+   * applying pure idempotent exponential error decay from the last snapshot reconciliation.
+   *
+   * @remarks
+   * Safe to invoke multiple times per frame for the same entity (e.g. from `Renderer`, `Flag`, and `Leaderboard`)
+   * because decay is computed strictly as a function of `time - object.errorStartTime`.
    *
    * @param object - Kinematic entity data model.
    * @param time - Authoritative render timestamp in milliseconds.
    * @returns Projected world coordinate and angle.
    */
   projectObject(object: InterpolableObject, time: number): ProjectedPoint {
-    const timeShift = time - object.DefinitionTime;
-    object.Angle = object.OriginalAngle + timeShift * object.AngularVelocity;
+    if (object.lastProjectedTime === time && object.projectedPoint) {
+      return object.projectedPoint;
+    }
 
-    const posX = object.OriginalPosition.x + timeShift * object.Momentum.x;
-    const posY = object.OriginalPosition.y + timeShift * object.Momentum.y;
+    const timeShift = time - object.DefinitionTime;
+    const rawAngle = object.OriginalAngle + timeShift * object.AngularVelocity;
+    const rawX = object.OriginalPosition.x + timeShift * object.Momentum.x;
+    const rawY = object.OriginalPosition.y + timeShift * object.Momentum.y;
+
+    let posX = rawX;
+    let posY = rawY;
+    const angle = rawAngle;
+
+    if (object.errorStartTime !== undefined) {
+      const elapsed = Math.max(0, time - object.errorStartTime);
+      if (elapsed < INTERPOLATOR_CONSTANTS.ERROR_CUTOFF_MS) {
+        if (
+          object.errorOffset &&
+          (object.errorOffset.x !== 0 || object.errorOffset.y !== 0)
+        ) {
+          const posDecay = Math.exp(
+            -elapsed / INTERPOLATOR_CONSTANTS.POSITION_ERROR_TAU_MS,
+          );
+          posX += object.errorOffset.x * posDecay;
+          posY += object.errorOffset.y * posDecay;
+        }
+      } else {
+        object.errorStartTime = undefined;
+      }
+    }
+
+    object.Angle = angle;
 
     if (object.Position) {
       object.Position.x = posX;
@@ -128,28 +178,49 @@ export class Interpolator {
       object.projectedPoint = { x: 0, y: 0, Angle: 0 };
     }
 
-    if (object.previous && object.previous.Position) {
-      const lerpAmount = 0.7;
+    object.projectedPoint.x = posX;
+    object.projectedPoint.y = posY;
+    object.projectedPoint.Angle = angle;
+    object.lastProjectedTime = time;
+    return object.projectedPoint;
+  }
 
-      // disable position lerping
-      object.previous.Position.x = posX;
-      object.previous.Position.y = posY;
+  /**
+   * Records the positional reconciliation offset between an entity's previous visual
+   * state and its newly updated raw kinematic projection so sudden velocity changes
+   * decay smoothly instead of teleporting. Rotation is intentionally not smoothed.
+   *
+   * @param object - Kinematic entity whose server snapshot fields have already been updated.
+   * @param prevX - Previous visual X coordinate in World units before the snapshot update.
+   * @param prevY - Previous visual Y coordinate in World units before the snapshot update.
+   * @param time - Authoritative client time (ms) at snapshot application.
+   */
+  reconcileSnapshot(
+    object: InterpolableObject,
+    prevX: number,
+    prevY: number,
+    time: number,
+  ): void {
+    const timeShift = time - object.DefinitionTime;
+    const newRawX = object.OriginalPosition.x + timeShift * object.Momentum.x;
+    const newRawY = object.OriginalPosition.y + timeShift * object.Momentum.y;
 
-      object.previous.Angle = this.angleLerp(
-        object.previous.Angle ?? object.Angle,
-        object.Angle,
-        lerpAmount,
-      );
+    const errX = prevX - newRawX;
+    const errY = prevY - newRawY;
+    const maxDist = INTERPOLATOR_CONSTANTS.MAX_SMOOTH_ERROR_DISTANCE;
 
-      object.projectedPoint.x = object.previous.Position.x;
-      object.projectedPoint.y = object.previous.Position.y;
-      object.projectedPoint.Angle = object.previous.Angle;
-      return object.projectedPoint;
-    } else {
-      object.projectedPoint.x = posX;
-      object.projectedPoint.y = posY;
-      object.projectedPoint.Angle = object.Angle;
-      return object.projectedPoint;
+    if (!object.errorOffset) {
+      object.errorOffset = { x: 0, y: 0 };
     }
+    if (errX * errX + errY * errY <= maxDist * maxDist) {
+      object.errorOffset.x = errX;
+      object.errorOffset.y = errY;
+    } else {
+      object.errorOffset.x = 0;
+      object.errorOffset.y = 0;
+    }
+
+    object.errorStartTime = time;
+    object.lastProjectedTime = undefined;
   }
 }

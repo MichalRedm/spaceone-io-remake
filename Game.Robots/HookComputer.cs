@@ -11,15 +11,12 @@ namespace Game.Robots
             int size = System.Math.Max(1, fleetSize);
             if (Hook.BaseThrust != null && size < Hook.BaseThrust.Length)
                 return Hook.BaseThrust[size] * Hook.BaseThrustConverter;
-            return (13.60f * System.MathF.Pow(size, -0.2072f)) * Hook.BaseThrustConverter;
+            return (19.2263f * System.MathF.Pow(size + 1.70f, -0.2653f)) * Hook.BaseThrustConverter;
         }
 
         public float ShotThrust(int fleetSize)
         {
-            int size = System.Math.Max(1, fleetSize);
-            if (Hook.ShotThrust != null && size < Hook.ShotThrust.Length)
-                return Hook.ShotThrust[size] * Hook.ShotThrustConverter;
-            return (41.00f * System.MathF.Pow(size, -0.2633f)) * Hook.ShotThrustConverter;
+            return Hook.CalculateShotThrust(fleetSize) * Hook.ShotThrustConverter;
         }
 
         public int BulletLife(int fleetSize)
@@ -31,8 +28,7 @@ namespace Game.Robots
 
         public float BoostPeakSpeed(int fleetSize)
         {
-            int size = System.Math.Max(1, fleetSize);
-            return Hook.BoostPeakBase + Hook.BoostPeakSlope * (1.0f / System.MathF.Sqrt(size));
+            return Hook.CalculateBoostPeak(fleetSize) * Hook.BaseThrustConverter * Hook.MaxMomentumCoefficient;
         }
 
         public int ShotCooldown(int fleetSize)

@@ -18,6 +18,7 @@ import { Settings } from "../ui/settings";
 import type { CustomSpriteLayer } from "./renderedObject";
 import type { BodyState } from "./cache";
 import type { ProjectedPoint } from "../rendering/interpolator";
+import { EmitterAnimType } from "./textureLoader";
 
 /**
  * Fast discriminant enum for sprite animation logic, eliminating per-frame string checks.
@@ -213,6 +214,9 @@ export class SpriteAnimator {
   ): void {
     const angle = position.Angle;
     const AC = ANIMATION_CONSTANTS;
+    let cosA = 0;
+    let sinA = 0;
+    let hasTrig = false;
 
     // -----------------------------------------------------------------------
     // Sprite layers
@@ -224,15 +228,26 @@ export class SpriteAnimator {
         if (!layer) continue;
 
         const scale = size * (layer.baseScale ?? 1);
-        layer.scale.set(scale, scale);
+        if (layer.scale.x !== scale || layer.scale.y !== scale) {
+          layer.scale.set(scale, scale);
+        }
 
-        const offX = (layer.baseOffset?.x ?? 0) * scale;
-        const offY = (layer.baseOffset?.y ?? 0) * scale;
-
-        layer.position.x =
-          position.x + offX * Math.cos(angle) - offY * Math.sin(angle);
-        layer.position.y =
-          position.y + offY * Math.cos(angle) + offX * Math.sin(angle);
+        const rawOffX = layer.baseOffset?.x ?? 0;
+        const rawOffY = layer.baseOffset?.y ?? 0;
+        if (rawOffX !== 0 || rawOffY !== 0) {
+          if (!hasTrig) {
+            cosA = Math.cos(angle);
+            sinA = Math.sin(angle);
+            hasTrig = true;
+          }
+          const offX = rawOffX * scale;
+          const offY = rawOffY * scale;
+          layer.position.x = position.x + offX * cosA - offY * sinA;
+          layer.position.y = position.y + offY * cosA + offX * sinA;
+        } else {
+          layer.position.x = position.x;
+          layer.position.y = position.y;
+        }
 
         const rotationOffset =
           layer.baseRotation !== undefined
@@ -269,12 +284,18 @@ export class SpriteAnimator {
         }
 
         // --- Per-texture-type alpha curves ---
+        if (layer.animType === LayerAnimType.LaserTrail && !hasTrig) {
+          cosA = Math.cos(angle);
+          sinA = Math.sin(angle);
+          hasTrig = true;
+        }
         this._applyLayerAlpha(
           layer,
           ctx,
           position,
           scale,
-          angle,
+          cosA,
+          sinA,
           now,
           isBlinkDimmed,
           AC,
@@ -282,11 +303,7 @@ export class SpriteAnimator {
 
         // --- One-shot AnimatedSprite guard ---
         // Hide a finished one-shot sprite so the frozen last frame is not visible.
-        if (
-          layer instanceof PIXI.AnimatedSprite &&
-          !layer.loop &&
-          !layer.playing
-        ) {
+        if (layer.isOneShotAnim && !(layer as PIXI.AnimatedSprite).playing) {
           layer.alpha = 0;
           layer.visible = false;
         }
@@ -302,15 +319,11 @@ export class SpriteAnimator {
         const emitter = ctx.emitterLayers[i];
         if (!emitter) continue;
 
-        const texDef = (
-          emitter as unknown as { textureDefinition?: { emitter?: string } }
-        ).textureDefinition;
-        const emitterKey = String(texDef?.emitter ?? "");
-        const isBoostEmitter = emitterKey.startsWith("boost");
-        const isBulletEmitter =
-          emitterKey.startsWith("bullet") || emitterKey.startsWith("laser");
+        const animType = (
+          emitter as unknown as { emitterAnimType?: EmitterAnimType }
+        ).emitterAnimType;
 
-        if (isBoostEmitter) {
+        if (animType === EmitterAnimType.Boost) {
           if (ctx.isBoosting) {
             const boostElapsed = now - ctx.boostStartTime;
             emitter.emit = boostElapsed >= AC.BOOST_EMITTER_START_MS;
@@ -319,12 +332,17 @@ export class SpriteAnimator {
           }
 
           // Align emitter to the rear nozzle
+          if (!hasTrig) {
+            cosA = Math.cos(angle);
+            sinA = Math.sin(angle);
+            hasTrig = true;
+          }
           const trailAngleDeg = ((angle + Math.PI) * 180) / Math.PI;
           emitter.rotate(trailAngleDeg);
-          const rearX = position.x - Math.cos(angle) * (size * 0.45);
-          const rearY = position.y - Math.sin(angle) * (size * 0.45);
+          const rearX = position.x - cosA * (size * 0.45);
+          const rearY = position.y - sinA * (size * 0.45);
           emitter.updateOwnerPos(rearX, rearY);
-        } else if (isBulletEmitter) {
+        } else if (animType === EmitterAnimType.Bullet) {
           // In original Cell.cpp:478, particles only emit during mid-flight cruise phase
           // (after initial fade-in and before final fade-out threshold)
           const age = now - ctx.spawnTime;
@@ -349,7 +367,8 @@ export class SpriteAnimator {
     ctx: AnimationContext,
     position: ProjectedPoint,
     scale: number,
-    angle: number,
+    cosA: number,
+    sinA: number,
     now: number,
     isBlinkDimmed: boolean,
     AC: typeof ANIMATION_CONSTANTS,
@@ -377,7 +396,16 @@ export class SpriteAnimator {
         this._applyFoodAlpha(layer, ctx, now, AC);
         break;
       case LayerAnimType.LaserTrail:
-        this._applyLaserTrailAlpha(layer, ctx, position, angle, scale, now, AC);
+        this._applyLaserTrailAlpha(
+          layer,
+          ctx,
+          position,
+          cosA,
+          sinA,
+          scale,
+          now,
+          AC,
+        );
         break;
       case LayerAnimType.Bullet:
         this._applyBulletAlpha(layer, ctx, now, AC);
@@ -404,7 +432,9 @@ export class SpriteAnimator {
 
     // On Low graphics, show static boost trail without animation
     if (Settings.graphics === "low") {
-      layer.scale.set(scale, scale);
+      if (layer.scale.x !== scale || layer.scale.y !== scale) {
+        layer.scale.set(scale, scale);
+      }
       layer.alpha = AC.DASH_TRAIL_BASE_ALPHA;
       layer.visible = true;
       return;
@@ -418,7 +448,9 @@ export class SpriteAnimator {
     if (boostElapsed < accelEndMs) {
       // Phase 1 (0..5 ticks / Acceleration Surge): flame ignites, alpha ramps 0 -> 1 locked to engine nozzle
       const progress = Math.min(1.0, Math.max(0.0, boostElapsed / accelEndMs));
-      layer.scale.set(scale, scale);
+      if (layer.scale.x !== scale || layer.scale.y !== scale) {
+        layer.scale.set(scale, scale);
+      }
       layer.alpha = progress * AC.DASH_TRAIL_BASE_ALPHA;
       layer.visible = layer.alpha > 0.01;
     } else if (boostElapsed < decelEndMs) {
@@ -428,7 +460,9 @@ export class SpriteAnimator {
         Math.max(0.0, (boostElapsed - accelEndMs) / (decelEndMs - accelEndMs)),
       );
       const fadeAlpha = 1.0 - progress;
-      layer.scale.set(scale, scale);
+      if (layer.scale.x !== scale || layer.scale.y !== scale) {
+        layer.scale.set(scale, scale);
+      }
       layer.alpha = fadeAlpha * AC.DASH_TRAIL_BASE_ALPHA;
       layer.visible = layer.alpha > 0.01;
     } else {
@@ -554,7 +588,8 @@ export class SpriteAnimator {
     layer: CustomSpriteLayer,
     ctx: AnimationContext,
     position: ProjectedPoint,
-    angle: number,
+    cosA: number,
+    sinA: number,
     scale: number,
     now: number,
     AC: typeof ANIMATION_CONSTANTS,
@@ -570,17 +605,18 @@ export class SpriteAnimator {
     const lengthFactor = Math.min(1.0, rawLength);
 
     // Scale along the length axis
-    layer.scale.set(scale, scale * Math.max(0.05, lengthFactor));
+    const scaleY = scale * Math.max(0.05, lengthFactor);
+    if (layer.scale.x !== scale || layer.scale.y !== scaleY) {
+      layer.scale.set(scale, scaleY);
+    }
 
     // Shift position so front tip remains locked to bullet origin (0, 0)
     const baseOffX = (layer.baseOffset?.x ?? -93) * scale;
     const offX = baseOffX * lengthFactor;
     const offY = (layer.baseOffset?.y ?? 0) * scale;
 
-    layer.position.x =
-      position.x + offX * Math.cos(angle) - offY * Math.sin(angle);
-    layer.position.y =
-      position.y + offY * Math.cos(angle) + offX * Math.sin(angle);
+    layer.position.x = position.x + offX * cosA - offY * sinA;
+    layer.position.y = position.y + offY * cosA + offX * sinA;
 
     const fadeInProgress = Math.min(1.0, age / AC.LASER_TRAIL_FADE_IN_MS);
     const fadeIn =

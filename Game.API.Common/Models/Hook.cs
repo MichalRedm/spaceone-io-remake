@@ -25,71 +25,84 @@ namespace Game.API.Common.Models
                     MutualDestructionCooldown = 100,
 
                     ShipAddRadius = 3,
-                    ShipAddMomentumMultiplier = 0.20f,
-                    ShipSpawnCatchupMultiplier = 1.15f,
-                    ShipSpawnRampTicks = 3,
+                    ShipAddMomentumMultiplier = 0.05f,
+                    ShipSpawnCatchupMultiplier = 1.0f,
+                    ShipSpawnRampTicks = 7,
+                    ShipSpawnRampDecay = 0.56f,
                     ShipSpawnSettledPushScale = 0.0f,
-                    ShipSpawnForwardLead = 0.50f,
+                    ShipSpawnForwardLead = 1.70f,
 
-                    // source: https://cdn.discordapp.com/attachments/357878752446906378/357892120427626498/uptodate_-_Sheet1.pdf
+                    // Empirical unbiased |dx|/5 cruise fit across 17 archived Spaceone.io recordings:
+                    // N=1..3 empirical medians; N=4..100 shifted power law V(N) = 19.2263 * (N + 1.70)^(-0.2653)
                     BaseThrust = new[] {
                         0.000f, // 0 size
-                        13.600f, 11.799f, 10.857f, 10.236f, 9.778f, 9.419f, 9.126f, 8.880f, 8.668f, 8.483f, // 1 - 10 size
-                        8.319f, 8.172f, 8.038f, 7.917f, 7.806f, 7.704f, 7.608f, 7.520f, 7.437f, 7.359f, // 11 - 20 size
-                        7.285f, 7.217f, 7.151f, 7.089f, 7.030f, 6.974f, 6.920f, 6.869f, 6.819f, 6.772f, // 21 - 30 size
-                        6.727f, 6.683f, 6.641f, 6.601f, 6.562f, 6.524f, 6.487f, 6.452f, 6.418f, 6.384f, // 31 - 40 size
-                        6.352f, 6.321f, 6.290f, 6.261f, 6.232f, 6.204f, 6.177f, 6.150f, 6.124f, 6.099f, // 41 - 50 size
-                        6.074f, 6.050f, 6.026f, 6.003f, 5.981f, 5.959f, 5.937f, 5.916f, 5.895f, 5.875f, // 51 - 60 size
-                        5.855f, 5.836f, 5.817f, 5.798f, 5.780f, 5.761f, 5.744f, 5.726f, 5.709f, 5.692f, // 61 - 70 size
-                        5.676f, 5.660f, 5.644f, 5.628f, 5.612f, 5.597f, 5.582f, 5.567f, 5.553f, 5.539f, // 71 - 80 size
-                        5.525f, 5.511f, 5.497f, 5.484f, 5.470f, 5.457f, 5.444f, 5.432f, 5.419f, 5.407f, // 81 - 90 size
-                        5.394f, 5.382f, 5.370f, 5.359f, 5.347f, 5.335f, 5.324f, 5.312f, 5.300f, 5.289f // 91 - 100 size
+                        14.430f, 14.190f, 13.000f, 12.116f, 11.607f, 11.187f, 10.830f, 10.522f, 10.252f, 10.012f, // 1 - 10 size
+                        9.796f, 9.601f, 9.423f, 9.260f, 9.110f, 8.970f, 8.840f, 8.719f, 8.605f, 8.498f, // 11 - 20 size
+                        8.397f, 8.302f, 8.211f, 8.125f, 8.043f, 7.965f, 7.891f, 7.819f, 7.751f, 7.685f, // 21 - 30 size
+                        7.622f, 7.562f, 7.503f, 7.447f, 7.392f, 7.340f, 7.289f, 7.240f, 7.192f, 7.146f, // 31 - 40 size
+                        7.101f, 7.058f, 7.016f, 6.975f, 6.935f, 6.896f, 6.858f, 6.821f, 6.785f, 6.750f, // 41 - 50 size
+                        6.716f, 6.682f, 6.650f, 6.618f, 6.587f, 6.556f, 6.526f, 6.497f, 6.469f, 6.441f, // 51 - 60 size
+                        6.413f, 6.386f, 6.360f, 6.334f, 6.309f, 6.284f, 6.260f, 6.236f, 6.212f, 6.189f, // 61 - 70 size
+                        6.166f, 6.144f, 6.122f, 6.101f, 6.079f, 6.059f, 6.038f, 6.018f, 5.998f, 5.978f, // 71 - 80 size
+                        5.959f, 5.940f, 5.921f, 5.903f, 5.885f, 5.867f, 5.849f, 5.832f, 5.815f, 5.798f, // 81 - 90 size
+                        5.781f, 5.765f, 5.749f, 5.733f, 5.717f, 5.701f, 5.686f, 5.671f, 5.656f, 5.641f // 91 - 100 size
                     },
-                    BaseThrustConverter = 0.0024f,
+                    BaseThrustConverter = 0.0020032f,
                     MaxMomentumCoefficient = 6.5f,
 
                     KinematicMovement = true,
-                    TurnRate = 0.1393f,
-                    SpeedDip = 0.4036f,
-                    BoostTurnRate = 0.0497f,
-                    BoostPeakBase = 40.12f,
-                    BoostPeakSlope = 5.00f,
+                    TurnRate = 0.150f,
+                    TurnRateMulti = 0.315f,
+                    TurnRateRampHalfN = 1.5f,
+                    SpeedDip = 0.300f,
+                    BoostTurnRate = 0.040f,
+                    BoostTurnRateMulti = 0.084f,
+                    BoostPeakBase = 56.50f,
+                    BoostPeakSlope = 5.99f,
+                    BoostPeakExponent = 0.195f,
+                    BoostSustainRatio = 0.735f,
+                    BoostDecelExponent = 1.35f,
+                    BoostImmediateSurge = true,
+                    BoostSplitUseAimProjection = true,
 
-                    DragAbandoned = 0.98f,
+                    DragAbandoned = 0.975f,
 
                     BoomDrag = 0.92f,
                     BoomLife = 500,
 
-                    BoostCooldownTimeM = 14.0f,
-                    BoostCooldownTimeB = 1080.0f,
+                    BoostCooldownTimeM = 0.0f,
+                    BoostCooldownTimeB = 1000.0f,
 
                     BoostSpeed = 0f,
                     BoostDuration2 = 1000,
                     BoostDuration = 1000,
 
                     AbandonBuffer = 120,
-                    AbandonNoiseVelocity = 0.030f,
+                    AbandonNoiseVelocity = 0.033f,
+                    AbandonNoiseLateralRatio = 0.48f,
                     AbandonNoiseRotation = 0.0004f,
                     AbandonedShipLifespan = 0,
 
                     ShotCooldownTimeBotM = 22,
                     ShotCooldownTimeBotB = 1100,
 
-                    // source: https://cdn.discordapp.com/attachments/357878752446906378/357892120427626498/uptodate_-_Sheet1.pdf
+                    // Empirical original server bullet velocity law across 17 archived Spaceone.io recordings
+                    // (89,059 fresh bullets + 822 multi-packet tracks): V_bullet(N) = round(45 * N^-0.32) orig px/tick.
+                    // Paired with unity ShotThrustConverter = 0.0013021f and BulletLifeTable[N] for strictly monotonic range.
                     ShotThrust = new[] {
-                        0.000f, // 0 size
-                        41.000f, 34.167f, 30.711f, 28.474f, 26.851f, 25.594f, 24.577f, 23.729f, 23.005f, 22.376f, // 1 - 10 size
-                        21.822f, 21.328f, 20.884f, 20.481f, 20.113f, 19.774f, 19.461f, 19.171f, 18.900f, 18.647f, // 11 - 20 size
-                        18.409f, 18.186f, 17.974f, 17.774f, 17.584f, 17.404f, 17.232f, 17.068f, 16.911f, 16.761f, // 21 - 30 size
-                        16.617f, 16.479f, 16.346f, 16.218f, 16.095f, 15.976f, 15.862f, 15.751f, 15.643f, 15.540f, // 31 - 40 size
-                        15.439f, 15.342f, 15.247f, 15.155f, 15.066f, 14.979f, 14.894f, 14.812f, 14.732f, 14.654f, // 41 - 50 size
-                        14.578f, 14.504f, 14.431f, 14.360f, 14.291f, 14.224f, 14.158f, 14.093f, 14.030f, 13.968f, // 51 - 60 size
-                        13.907f, 13.848f, 13.790f, 13.733f, 13.677f, 13.622f, 13.568f, 13.516f, 13.464f, 13.413f, // 61 - 70 size
-                        13.363f, 13.314f, 13.266f, 13.218f, 13.172f, 13.126f, 13.081f, 13.037f, 12.993f, 12.950f, // 71 - 80 size
-                        12.908f, 12.866f, 12.825f, 12.785f, 12.745f, 12.706f, 12.667f, 12.629f, 12.592f, 12.555f, // 81 - 90 size
-                        12.519f, 12.483f, 12.447f, 12.412f, 12.378f, 12.344f, 12.211f, 12.067f, 12.033f, 12.000f // 91 - 100 size
+                        0.0f, // 0 size
+                        45.0f, 36.0f, 32.0f, 29.0f, 27.0f, 25.0f, 24.0f, 23.0f, 22.0f, 22.0f, // 1 - 10 size
+                        21.0f, 20.0f, 20.0f, 19.0f, 19.0f, 19.0f, 18.0f, 18.0f, 18.0f, 17.0f, // 11 - 20 size
+                        17.0f, 17.0f, 16.0f, 16.0f, 16.0f, 16.0f, 16.0f, 15.0f, 15.0f, 15.0f, // 21 - 30 size
+                        15.0f, 15.0f, 15.0f, 15.0f, 14.0f, 14.0f, 14.0f, 14.0f, 14.0f, 14.0f, // 31 - 40 size
+                        14.0f, 14.0f, 14.0f, 13.0f, 13.0f, 13.0f, 13.0f, 13.0f, 13.0f, 13.0f, // 41 - 50 size
+                        13.0f, 13.0f, 13.0f, 13.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, // 51 - 60 size
+                        12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, 12.0f, // 61 - 70 size
+                        12.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, // 71 - 80 size
+                        11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, 11.0f, // 81 - 90 size
+                        11.0f, 11.0f, 11.0f, 11.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f  // 91 - 100 size
                     },
-                    ShotThrustConverter = 0.00156f,
+                    ShotThrustConverter = 0.0013021f,
 
                     HealthHitCost = 100,
                     HealthRegenerationPerFrame = 0.0f,
@@ -154,11 +167,22 @@ namespace Game.API.Common.Models
                     FoodSectorSize = 1000f,
                     FoodSelectionPressure = 1.5f,
 
-                    FlockSolidDiameter = 18.0f,
-                    FlockPushStiffness = 0.50f,
-                    FlockCohesionDistance = 60.0f,
-                    FlockCohesionWeight = 0.003f,
+                    FlockContinuousSolver = true,
+                    FlockSolidDiameter = 15.2f,
+                    FlockPushStiffness = 0.35f,
+                    FlockContactDamping = 0.15f,
+                    FlockAlignmentWeight = 0.20f,
+                    FlockAlignmentRadius = 23.4f,
+                    FlockCohesionDistance = 18.0f,
+                    FlockCohesionWeight = 0.030f,
                     FlockRelaxationIterations = 2,
+                    FlockVelocityCoupling = 1.0f,
+                    FlockVelocityDamping = 0.55f,
+                    FlockMaxImpulseRatio = 0.40f,
+                    FlockCursorCompactionRadius = 37.5f,
+                    FlockCursorPullStrength = 0.25f,
+                    FlockSteeringFadeRadius = 62.5f,
+                    FlockMaxConvergenceAngle = 0.015f,
                     
                     OutOfBoundsDecayStart = 3000,
                     OutOfBoundsDecayInterval = 2000,
@@ -206,6 +230,7 @@ namespace Game.API.Common.Models
         public float ShipAddMomentumMultiplier { get; set; }
         public float ShipSpawnCatchupMultiplier { get; set; }
         public int ShipSpawnRampTicks { get; set; }
+        public float ShipSpawnRampDecay { get; set; }
         public float ShipSpawnSettledPushScale { get; set; }
         public float ShipSpawnForwardLead { get; set; }
 
@@ -223,11 +248,26 @@ namespace Game.API.Common.Models
         public float DragAbandoned { get; set; }
 
         public bool KinematicMovement { get; set; } = true;
-        public float TurnRate { get; set; } = 0.1393f;
-        public float SpeedDip { get; set; } = 0.4036f;
-        public float BoostTurnRate { get; set; } = 0.0497f;
-        public float BoostPeakBase { get; set; } = 40.12f;
-        public float BoostPeakSlope { get; set; } = 5.00f;
+        public float TurnRate { get; set; } = 0.150f;
+        public float TurnRateMulti { get; set; } = 0.315f;
+        public float TurnRateRampHalfN { get; set; } = 1.5f;
+        public float SpeedDip { get; set; } = 0.300f;
+        public float BoostTurnRate { get; set; } = 0.040f;
+        /// <summary>Asymptotic large-fleet boost turn rate (rad/tick) reached via the same hyperbolic ramp as <see cref="TurnRateMulti"/>.</summary>
+        public float BoostTurnRateMulti { get; set; } = 0.084f;
+        public float BoostPeakBase { get; set; } = 56.50f;
+        /// <summary>Legacy logarithmic slope used only when <see cref="BoostPeakExponent"/> &lt;= 0.</summary>
+        public float BoostPeakSlope { get; set; } = 5.99f;
+        /// <summary>Power-law exponent in <c>BoostPeakBase * N^(-BoostPeakExponent)</c>. Values &lt;= 0 fall back to legacy logarithmic formula.</summary>
+        public float BoostPeakExponent { get; set; } = 0.195f;
+        /// <summary>Fraction of peak boost speed held during Phase 2 sustained jet burn.</summary>
+        public float BoostSustainRatio { get; set; } = 0.735f;
+        /// <summary>Convexity exponent for Phase 3 boost deceleration: <c>(1 - progress)^BoostDecelExponent</c>.</summary>
+        public float BoostDecelExponent { get; set; } = 1.35f;
+        /// <summary>When true, Phase 1 boost ramps immediately on click tick k=0 via <c>(tBoost + 1) / 5</c> matching original <c>Cell.cpp</c> (<c>ACCELERATION_END = MAX_DASH_TICKS / 5</c>).</summary>
+        public bool BoostImmediateSurge { get; set; } = true;
+        /// <summary>When true, boost splits abandon the rearmost <c>floor(N/2)</c> ships along the unit aim ray (Idea 2 half-space projection). When false, uses legacy Euclidean distance from <c>FleetCenter + AimTarget</c>.</summary>
+        public bool BoostSplitUseAimProjection { get; set; } = true;
 
 
         public int BoomLife { get; set; }
@@ -295,11 +335,33 @@ namespace Game.API.Common.Models
         public float FoodSectorSize { get; set; } = 1000f;
         public float FoodSelectionPressure { get; set; } = 1.5f;
 
-        public float FlockSolidDiameter { get; set; }
-        public float FlockPushStiffness { get; set; }
-        public float FlockCohesionDistance { get; set; }
-        public float FlockCohesionWeight { get; set; }
-        public int FlockRelaxationIterations { get; set; }
+        /// <summary>When true and velocity coupling is active, uses the single-pass momentum-conserving continuous swarm solver; otherwise uses legacy multi-iteration PBD.</summary>
+        public bool FlockContinuousSolver { get; set; } = true;
+        public float FlockSolidDiameter { get; set; } = 15.2f;
+        public float FlockPushStiffness { get; set; } = 0.35f;
+        /// <summary>Dimensionless radial contact dashpot damping opposing closing velocity inside <see cref="FlockSolidDiameter"/> (clamped to [0, 1]). Applied symmetrically to both ships in a pair, so total closing velocity removed per tick is <c>2 * d</c> (0.15 removes 30%/tick).</summary>
+        public float FlockContactDamping { get; set; } = 0.15f;
+        /// <summary>Local neighbor velocity alignment gain inside <see cref="FlockAlignmentRadius"/> (clamped to [0, 1]).</summary>
+        public float FlockAlignmentWeight { get; set; } = 0.20f;
+        /// <summary>Neighborhood radius in remake world units for local velocity alignment (scaled from 45 orig px).</summary>
+        public float FlockAlignmentRadius { get; set; } = 23.4f;
+        public float FlockCohesionDistance { get; set; } = 18.0f;
+        public float FlockCohesionWeight { get; set; } = 0.030f;
+        public int FlockRelaxationIterations { get; set; } = 2;
+        /// <summary>Fraction of PBD relaxation displacement converted into velocity impulse (0 = legacy position-only, 1 = full velocity-coupled).</summary>
+        public float FlockVelocityCoupling { get; set; } = 1.0f;
+        /// <summary>Per-tick exponential retention factor for <c>Ship.FlockVelocity</c> (dimensionless in [0, 0.95]).</summary>
+        public float FlockVelocityDamping { get; set; } = 0.55f;
+        /// <summary>Maximum allowed <c>|Ship.FlockVelocity| / effectiveSpeed</c> ratio for stability.</summary>
+        public float FlockMaxImpulseRatio { get; set; } = 0.40f;
+        /// <summary>Local cursor compaction radius in remake world units (scaled from 60 orig px).</summary>
+        public float FlockCursorCompactionRadius { get; set; } = 37.5f;
+        /// <summary>Maximum per-iteration cursor compaction pull in remake world units (scaled from 0.4 orig px).</summary>
+        public float FlockCursorPullStrength { get; set; } = 0.25f;
+        /// <summary>Distance in remake world units over which steering convergence fades to 0 near cursor (scaled from 100 orig px).</summary>
+        public float FlockSteeringFadeRadius { get; set; } = 62.5f;
+        /// <summary>Maximum angular convergence bias (radians) toward the aim target ray.</summary>
+        public float FlockMaxConvergenceAngle { get; set; } = 0.015f;
 
         public int StepTime { get; set; }
         public float OutOfBoundsDeathLine { get; set; } = 100;
@@ -345,7 +407,9 @@ namespace Game.API.Common.Models
         public int AutoRemoveOnEmptyThreshold { get; set; }
         public uint ExplosionTime { get; set; }
         public int AbandonBuffer { get; set; }
-        public float AbandonNoiseVelocity { get; set; } = 0.030f;
+        public float AbandonNoiseVelocity { get; set; } = 0.033f;
+        /// <summary>Lateral-to-longitudinal amplitude ratio for anisotropic uniform abandoned-ship dispersion noise (clamped to [0, 1]).</summary>
+        public float AbandonNoiseLateralRatio { get; set; } = 0.48f;
         public float AbandonNoiseRotation { get; set; } = 0.0004f;
         public int AbandonedShipLifespan { get; set; } = 0;
         public int EarnedShipDelay { get; set; }
@@ -355,6 +419,69 @@ namespace Game.API.Common.Models
         {
             int n = System.Math.Max(1, shipCount);
             return (13 + n - (n + 4) / 10) * (StepTime > 0 ? StepTime : 40);
+        }
+
+        /// <summary>
+        /// Returns unscaled projectile speed (<c>orig px/tick</c>) for a fleet of <paramref name="shipCount"/> ships,
+        /// reading <see cref="ShotThrust"/> when available and falling back to <c>max(1, round(45 * N^-0.32))</c>.
+        /// </summary>
+        public float CalculateShotThrust(int shipCount)
+        {
+            int n = System.Math.Max(1, shipCount);
+            if (ShotThrust != null && n < ShotThrust.Length)
+                return ShotThrust[n];
+            return System.MathF.Max(1.0f, System.MathF.Round(45.0f * System.MathF.Pow(n, -0.32f), System.MidpointRounding.AwayFromZero));
+        }
+
+        /// <summary>
+        /// Computes the fleet-size-dependent cruise turn rate (rad/tick), smoothly ramping
+        /// from <see cref="TurnRate"/> at N=1 toward <see cref="TurnRateMulti"/> with half-point <see cref="TurnRateRampHalfN"/>.
+        /// </summary>
+        public float CalculateTurnRate(int shipCount)
+        {
+            float baseRate = float.IsFinite(TurnRate) ? TurnRate : 0.150f;
+            if (shipCount <= 1 || !float.IsFinite(TurnRateMulti) || TurnRateMulti <= 0f)
+                return baseRate;
+            if (float.IsPositiveInfinity(TurnRateRampHalfN))
+                return baseRate;
+            float halfN = float.IsFinite(TurnRateRampHalfN) && TurnRateRampHalfN > 0f ? TurnRateRampHalfN : 0f;
+            if (halfN <= 0f)
+                return TurnRateMulti;
+            float excess = shipCount - 1;
+            return baseRate + (TurnRateMulti - baseRate) * (excess / (excess + halfN));
+        }
+
+        /// <summary>
+        /// Computes the unscaled boost peak speed coefficient for <paramref name="shipCount"/> post-split ships.
+        /// Uses <c>BoostPeakBase * N^(-BoostPeakExponent)</c> when <see cref="BoostPeakExponent"/> &gt; 0,
+        /// or falls back to the legacy logarithmic curve <c>BoostPeakBase - BoostPeakSlope * ln(N)</c>.
+        /// </summary>
+        public float CalculateBoostPeak(int shipCount)
+        {
+            int n = System.Math.Max(1, shipCount);
+            float peakBase = float.IsFinite(BoostPeakBase) && BoostPeakBase > 0f ? BoostPeakBase : 56.50f;
+            if (float.IsFinite(BoostPeakExponent) && BoostPeakExponent > 0f)
+                return peakBase * System.MathF.Pow(n, -BoostPeakExponent);
+            float slope = float.IsFinite(BoostPeakSlope) ? BoostPeakSlope : 0f;
+            return System.MathF.Max(1f, peakBase - slope * System.MathF.Log(n));
+        }
+
+        /// <summary>
+        /// Computes the fleet-size-dependent Phase 1-2 boost turn rate (rad/tick), smoothly ramping
+        /// from <see cref="BoostTurnRate"/> at N=1 toward <see cref="BoostTurnRateMulti"/> with half-point <see cref="TurnRateRampHalfN"/>.
+        /// </summary>
+        public float CalculateBoostTurnRate(int shipCount)
+        {
+            float baseRate = float.IsFinite(BoostTurnRate) ? BoostTurnRate : 0.040f;
+            if (shipCount <= 1 || !float.IsFinite(BoostTurnRateMulti) || BoostTurnRateMulti <= 0f)
+                return baseRate;
+            if (float.IsPositiveInfinity(TurnRateRampHalfN))
+                return baseRate;
+            float halfN = float.IsFinite(TurnRateRampHalfN) && TurnRateRampHalfN > 0f ? TurnRateRampHalfN : 0f;
+            if (halfN <= 0f)
+                return BoostTurnRateMulti;
+            float excess = shipCount - 1;
+            return baseRate + (BoostTurnRateMulti - baseRate) * (excess / (excess + halfN));
         }
 
         public Hook Clone()

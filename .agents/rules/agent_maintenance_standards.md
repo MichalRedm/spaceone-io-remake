@@ -10,6 +10,7 @@ To maintain `.agents/` as the single authoritative Source of Truth, all AI assis
 
 | Trigger Event | Action Required | Target File(s) |
 | :--- | :--- | :--- |
+| **Player-Facing Feature / Fix / Physics Change** | Add/merge a concise player-facing bullet (skip refactors, CI, bots, test worlds). | `Game.Engine/wwwroot/src/data/changelog.json` (per `.agents/rules/changelog_standards.md`) |
 | **Major Feature Completed** | Mark task as `[x]`, add upcoming roadmap items, update objective. | `.agents/project_context.md` |
 | **Dependency / Stack Change** | Document new library conventions, configs, or patterns. | Relevant rule in `.agents/rules/` |
 | **Physics Model / API Evolution** | Update kinematic specs, network contracts, or equations. | `.agents/context/` |

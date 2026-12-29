@@ -3,6 +3,7 @@ namespace Game.Engine
     using Game.Engine.ChatBot;
     using Game.Engine.Crypto.LetsEncrypt;
     using Game.Engine.Hosting;
+    using Game.Engine.Simulation;
     using Microsoft.AspNetCore;
     using Microsoft.AspNetCore.Hosting;
     using Microsoft.Extensions.Configuration;
@@ -21,17 +22,24 @@ namespace Game.Engine
             cts.Cancel();
         }
 
-        public async static Task Main(string[] args)
+        public async static Task<int> Main(string[] args)
         {
+            if (args.Length >= 2 && args[0] == "--dump-default-hook")
+                return PhysicsSimRunner.DumpDefaultHook(args[1]);
+
+            if (args.Length >= 3 && args[0] == "--physics-sim")
+                return PhysicsSimRunner.RunBatchFromFiles(args[1], args[2]);
+
             var host = (await CreateWebHostBuilderAsync(args)).Build();
 
             if (cts.IsCancellationRequested)
-                return;
+                return 0;
 
             var bot = host.Services.GetService(typeof(DiscordBot)) as DiscordBot;
             await bot.InitializeAsync();
 
             await host.RunAsync(cts.Token);
+            return 0;
         }
 
         public async static Task<IWebHostBuilder> CreateWebHostBuilderAsync(string[] args)

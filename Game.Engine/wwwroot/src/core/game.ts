@@ -57,7 +57,9 @@ import { initFeaturedVideo } from "../ui/featuredVideo";
 import { show, hide, fadeIn, animateOpacity } from "../ui/domUtils";
 import { Vector2 } from "../math/vector2";
 import { CustomContainer } from "../rendering/customContainer";
+import { FastSwapContainer } from "../rendering/fastContainers";
 import { preloadAllAssets } from "../rendering/atlasLoader";
+import { prewarmCommonSpriteDefinitions } from "../models/renderedObject";
 import { GameAudio } from "../audio/gameAudio";
 import { ReplayController } from "../replay/replayBridge";
 import { isReplayMode } from "../replay/virtualClock";
@@ -79,7 +81,8 @@ pixiAny.tilemap = pixiAny.tilemap || pixi_tilemap;
 const size = { width: 1000, height: 500 };
 const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
 let zoom = 1000;
-const cameraDrag = 0.7;
+/** Original Spaceone.io SolveCamera() per-60Hz-frame EMA drag (2/3 -> 33.3 ms lag at 60 Hz). */
+const cameraDrag = 2 / 3;
 
 PIXI.settings.SCALE_MODE = PIXI.SCALE_MODES.LINEAR;
 const app = new PIXI.Application(<any>{
@@ -96,7 +99,9 @@ const container = new CustomContainer();
 app.stage.addChild(container);
 
 // Preload all assets and warm up GPU before gameplay
-const assetsReadyPromise = preloadAllAssets(app, true);
+const assetsReadyPromise = preloadAllAssets(app, true).then(() => {
+  prewarmCommonSpriteDefinitions();
+});
 
 const backgroundGroup = new pixiAny.display.Group(0, true);
 const tileGroup = new pixiAny.display.Group(1, true);
@@ -119,6 +124,8 @@ const background = new Background(container);
 const border = new Border(container);
 container.plotly = document.getElementById("plotly");
 const overlay = new Overlay(container, canvas, container.plotly);
+container.entityContainer = new FastSwapContainer();
+container.addChild(container.entityContainer);
 FX.init(container);
 const camera = new Camera(size);
 
@@ -152,6 +159,17 @@ interface GameViewState {
 }
 
 const cache = new Cache(container);
+cache.camera = camera;
+const selfNickContainer = document.getElementById("self-nick-container");
+const _fbNetBody = new FBGame.Engine.Networking.FlatBuffers.NetBody();
+const _fbOrigPos = new FBGame.Engine.Networking.FlatBuffers.Vec2();
+const _fbVel = new FBGame.Engine.Networking.FlatBuffers.Vec2();
+const _fbNetGroup = new FBGame.Engine.Networking.FlatBuffers.NetGroup();
+const _fbCamera = new FBGame.Engine.Networking.FlatBuffers.NetBody();
+const _updatesBuf: BodyState[] = [];
+const _deletesBuf: number[] = [];
+const _groupsBuf: GroupState[] = [];
+const _groupDeletesBuf: number[] = [];
 let view: GameViewState | null = null;
 let serverTimeOffset: number | false = false;
 let lastOffset = 0;
@@ -171,7 +189,6 @@ const connection = new Connection();
 function syncLiveClientSettings(): void {
   connection.bandwidthThrottle = Settings.bandwidth;
   hud.update();
-  const selfNickContainer = document.getElementById("self-nick-container");
   selfNickContainer?.classList.toggle("is-hidden", !Settings.showOwnName);
 }
 
@@ -197,21 +214,29 @@ document
     arenaLink.copy();
   });
 
+function getCurrentGameTime(): number {
+  return (
+    performance.now() + (serverTimeOffset !== false ? serverTimeOffset : 0)
+  );
+}
+
 /**
  * Deserializes a FlatBuffers `NetBody` network buffer into a strongly-typed `BodyState` object.
  *
- * @param _cache - Entity cache instance.
+ * @param cache - Entity cache instance.
  * @param body - Raw FlatBuffers NetBody pointer.
+ * @param snapshotTime - Authoritative client time (ms) used to reconcile snapshot error offsets.
  * @returns Deserialized BodyState object, or `null` if body pointer is null.
  */
 function bodyFromServer(
   cache: Cache,
   body: FBGame.Engine.Networking.FlatBuffers.NetBody | null,
+  snapshotTime: number,
 ): BodyState | null {
   if (!body) return null;
   const id = body.id();
-  const originalPosition = body.originalPosition();
-  const momentum = body.velocity();
+  const originalPosition = body.originalPosition(_fbOrigPos);
+  const momentum = body.velocity(_fbVel);
   const groupID = body.group();
 
   const spriteIndex = body.sprite();
@@ -221,6 +246,10 @@ function bodyFromServer(
 
   const existing = cache.getBody(id);
   if (existing) {
+    const prevVisual = interpolator.projectObject(existing, snapshotTime);
+    const prevX = prevVisual.x;
+    const prevY = prevVisual.y;
+
     existing.DefinitionTime = body.definitionTime();
     const sz = body.size();
     if (sz !== -1) existing.Size = sz * 5;
@@ -250,6 +279,8 @@ function bodyFromServer(
         );
       }
     }
+    existing.lastProjectedTime = undefined;
+    interpolator.reconcileSnapshot(existing, prevX, prevY, snapshotTime);
     return existing;
   }
 
@@ -453,24 +484,33 @@ connection.onView = (newView) => {
     GameAudio.onPlayerDeath();
   }
 
-  lastOffset = view.time + connection.latency / 2 - performance.now();
-  if (serverTimeOffset === false) serverTimeOffset = lastOffset;
-  serverTimeOffset = 0.95 * serverTimeOffset + 0.05 * lastOffset;
+  lastOffset = view.time - performance.now();
+  if (serverTimeOffset === false) {
+    serverTimeOffset = lastOffset;
+  } else {
+    const offsetDelta = lastOffset - serverTimeOffset;
+    if (Math.abs(offsetDelta) > 250) {
+      serverTimeOffset = lastOffset;
+    } else {
+      serverTimeOffset += offsetDelta * 0.05;
+    }
+  }
+  const snapshotTime = getCurrentGameTime();
 
   const groupsLength = newView.groupsLength();
-  const groups: GroupState[] = [];
+  _groupsBuf.length = 0;
   for (let u = 0; u < groupsLength; u++) {
-    const group = newView.groups(u);
+    const group = newView.groups(u, _fbNetGroup);
     const parsed = groupFromServer(cache, group);
-    if (parsed) groups.push(parsed);
+    if (parsed) _groupsBuf.push(parsed);
   }
 
   const updatesLength = newView.updatesLength();
-  const updates: BodyState[] = [];
+  _updatesBuf.length = 0;
   for (let u = 0; u < updatesLength; u++) {
-    const update = newView.updates(u);
-    const parsed = bodyFromServer(cache, update);
-    if (parsed) updates.push(parsed);
+    const update = newView.updates(u, _fbNetBody);
+    const parsed = bodyFromServer(cache, update, snapshotTime);
+    if (parsed) _updatesBuf.push(parsed);
   }
 
   const announcementsLength = newView.announcementsLength();
@@ -511,18 +551,18 @@ connection.onView = (newView) => {
 
   updateCounter += updatesLength;
 
-  const deletes: number[] = [];
+  _deletesBuf.length = 0;
   const deletesLength = newView.deletesLength();
   for (let d = 0; d < deletesLength; d++) {
     const del = newView.deletes(d);
-    if (del !== null) deletes.push(del);
+    if (del !== null) _deletesBuf.push(del);
   }
 
-  const groupDeletes: number[] = [];
+  _groupDeletesBuf.length = 0;
   const groupDeletesLength = newView.groupDeletesLength();
   for (let d = 0; d < groupDeletesLength; d++) {
     const gdel = newView.groupDeletes(d);
-    if (gdel !== null) groupDeletes.push(gdel);
+    if (gdel !== null) _groupDeletesBuf.push(gdel);
   }
 
   if (newView.worldSize() !== border.worldSize) {
@@ -537,7 +577,18 @@ connection.onView = (newView) => {
     worldSize,
   );
 
-  cache.update(updates, deletes, groups, groupDeletes, gameTime, fleetID);
+  cache.update(
+    _updatesBuf,
+    _deletesBuf,
+    _groupsBuf,
+    _groupDeletesBuf,
+    snapshotTime,
+    fleetID,
+  );
+  _updatesBuf.length = 0;
+  _deletesBuf.length = 0;
+  _groupsBuf.length = 0;
+  _groupDeletesBuf.length = 0;
   overlay.update(newView.customData());
 
   const livePlayerCount = newView.playerCount();
@@ -550,9 +601,6 @@ connection.onView = (newView) => {
     if (ownFleetID) {
       const ownFleetGroup = cache.getGroup(ownFleetID);
       if (ownFleetGroup?.Caption) {
-        const selfNickContainer = document.getElementById(
-          "self-nick-container",
-        );
         if (
           selfNickContainer &&
           selfNickContainer.textContent !== ownFleetGroup.Caption
@@ -565,7 +613,8 @@ connection.onView = (newView) => {
     cooldown.hide();
   }
 
-  view.camera = bodyFromServer(cache, newView.camera()) ?? undefined;
+  view.camera =
+    bodyFromServer(cache, newView.camera(_fbCamera), snapshotTime) ?? undefined;
 
   if (spawnOnView) {
     spawnOnView = false;
@@ -712,7 +761,6 @@ function doSpawn(): void {
     getToken() ?? "",
   );
 
-  const selfNickContainer = document.getElementById("self-nick-container");
   if (selfNickContainer) selfNickContainer.textContent = Controls.nick;
 
   if (spawnTimeout) clearTimeout(spawnTimeout);
@@ -828,6 +876,7 @@ const sizeCanvas = () => {
   minimap.size(size);
   app.renderer.resize(width, height);
   container.scale.set(width / zoom, width / zoom);
+  Controls.invalidateCanvasRect();
 };
 
 sizeCanvas();
@@ -885,12 +934,61 @@ const mouseWorldPos = new Vector2(0, 0);
 let currentFleetSize = -1;
 let lastDangerZoneState: boolean | null = null;
 
+function compareNumbersAsc(a: number, b: number): number {
+  return a - b;
+}
+
+const cameraMedianXs: number[] = [];
+const cameraMedianYs: number[] = [];
+
+/**
+ * Computes the per-axis median world position of the given fleet's rendered ships,
+ * matching original Spaceone.io's `SolveCamera()` behavior so trailing outliers
+ * do not pull the camera backward.
+ *
+ * @param ships - Fleet ship visual controllers.
+ * @param time - Authoritative client render time in milliseconds.
+ * @returns Median world position, or `null` if no ships have a body snapshot.
+ */
+function computeFleetMedianPosition(
+  ships: ReadonlyArray<{ body?: BodyState | null }>,
+  time: number,
+): { x: number; y: number } | null {
+  cameraMedianXs.length = 0;
+  cameraMedianYs.length = 0;
+
+  for (let i = 0; i < ships.length; i++) {
+    const body = ships[i]?.body;
+    if (!body) continue;
+    const projected = interpolator.projectObject(body, time);
+    cameraMedianXs.push(projected.x);
+    cameraMedianYs.push(projected.y);
+  }
+
+  const count = cameraMedianXs.length;
+  if (count === 0) return null;
+  if (count === 1) {
+    return { x: cameraMedianXs[0]!, y: cameraMedianYs[0]! };
+  }
+
+  cameraMedianXs.sort(compareNumbersAsc);
+  cameraMedianYs.sort(compareNumbersAsc);
+
+  const mid = count >> 1;
+  if (count % 2 === 1) {
+    return { x: cameraMedianXs[mid]!, y: cameraMedianYs[mid]! };
+  }
+  return {
+    x: 0.5 * (cameraMedianXs[mid - 1]! + cameraMedianXs[mid]!),
+    y: 0.5 * (cameraMedianYs[mid - 1]! + cameraMedianYs[mid]!),
+  };
+}
+
 // Game Loop
 app.ticker.add(() => {
   window.Game.isBackgrounded = false;
   const _latency = connection.minLatency || 0;
-  gameTime =
-    performance.now() + (serverTimeOffset !== false ? serverTimeOffset : 0);
+  gameTime = getCurrentGameTime();
   frameCounter++;
 
   const ownGroup = cache.getGroup(fleetID);
@@ -914,16 +1012,28 @@ app.ticker.add(() => {
 
   const position = currentCameraPosition;
 
-  if (view && view.camera) {
-    const positionA = interpolator.projectObject(view.camera, gameTime);
-    position.x = positionA.x * (1 - cameraDrag) + lastCamera.x * cameraDrag;
-    position.y = positionA.y * (1 - cameraDrag) + lastCamera.y * cameraDrag;
+  const fleetShips = ownGroup?.renderer?.ships;
+  const fleetTarget =
+    fleetShips && fleetShips.length > 0
+      ? computeFleetMedianPosition(fleetShips, gameTime)
+      : null;
+
+  if (fleetTarget || (view && view.camera)) {
+    const positionA =
+      fleetTarget ?? interpolator.projectObject(view!.camera!, gameTime);
+    const frameDtMs = Math.min(100, Math.max(0, app.ticker.deltaMS));
+    const effectiveCameraDrag = Math.pow(cameraDrag, frameDtMs / (1000 / 60));
+    position.x =
+      positionA.x * (1 - effectiveCameraDrag) +
+      lastCamera.x * effectiveCameraDrag;
+    position.y =
+      positionA.y * (1 - effectiveCameraDrag) +
+      lastCamera.y * effectiveCameraDrag;
 
     lastCamera.x = position.x;
     lastCamera.y = position.y;
 
-    camera.moveTo(position);
-    camera.zoomTo(zoom);
+    camera.setView(position, zoom);
   } else {
     position.x = 0;
     position.y = 0;
@@ -954,7 +1064,7 @@ app.ticker.add(() => {
   if (dangerZoneWarning) {
     const isOutOfBounds =
       (Math.abs(position.x) > worldSize || Math.abs(position.y) > worldSize) &&
-      document.body.classList.contains("alive");
+      Boolean(lastAliveState);
     GameAudio.updateDangerZone(isOutOfBounds, performance.now());
     if (isOutOfBounds !== lastDangerZoneState) {
       lastDangerZoneState = isOutOfBounds;

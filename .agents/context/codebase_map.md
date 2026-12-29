@@ -15,12 +15,14 @@ Do NOT perform broad regex or grep searches across these directories; they conta
 
 ## 🧭 Subsystem & Symbol Index
 
-### 1. Server Core & Physics (`Game.Engine/Core/`)
-Authoritative fixed-rate game simulation loop and entity lifecycle.
+### 1. Server Core & Physics (`Game.Engine/Core/` & `Game.Engine/Simulation/`)
+Authoritative fixed-rate game simulation loop, entity lifecycle, and deterministic headless runner.
 
 | File Path | Key Classes / Types | Responsibilities & Invariants |
 | :--- | :--- | :--- |
-| `Game.Engine/Core/World.cs` | `World` | Master simulation room; runs `FixedTick()`; manages `RBush<Body>` spatial trees (`RTreeDynamic`, `RTreeStatic`), player registrations, game mode detection (`GameMode`), and actor lifecycle. |
+| `Game.Engine/Core/World.cs` | `World` | Master simulation room; runs `Step()` / deterministic `StepAt(uint simulationTimeMs)` (optional `enableStepTimer = true`); manages `RBush<Body>` spatial trees (`RTreeDynamic`, `RTreeStatic`), player registrations, game mode detection (`GameMode`), and actor lifecycle. |
+| `Game.Engine/Simulation/PhysicsSimContracts.cs` | `SimBatchRequest`, `SimScenarioRequest`, `SimBatchResult`, `SimTickSnapshot`, `SimShipSnapshot` | Typed JSON DTO contracts for headless deterministic physics simulation via `--physics-sim`. |
+| `Game.Engine/Simulation/PhysicsSimRunner.cs` | `PhysicsSimRunner` | Executes timer-less `World.StepAt` scenarios (`--physics-sim`), dumps canonical `Hook.Default` JSON (`--dump-default-hook`), and optionally emits replayable `.s1rec` v1 archives. |
 | `Game.Engine/Core/Body.cs` | `Body` : `ISpatialData` | Fundamental physics entity; position (`Position`), momentum (`Momentum`), angle, angular velocity, size, sprite ID, dirty-tracking (`IsDirty`), and spatial bounding box (`Envelope`). |
 | `Game.Engine/Core/ActorBody.cs` | `ActorBody` : `Body, IActor` | Base class for interactive game actors; handles `Init(world)`, `Think()`, `Destroy()`, and spatial query collision triggers (`CausesCollisions`). |
 | `Game.Engine/Core/Group.cs` | `Group` | Base logical grouping for bodies (e.g. all ships belonging to one player fleet). |
@@ -40,7 +42,7 @@ Kinematic calculations and spatial offsets for multi-ship formations.
 
 | File Path | Key Classes / Functions | Responsibilities & Invariants |
 | :--- | :--- | :--- |
-| `Game.Engine/Core/Steering/Flocking.cs` | `Flocking` | Position-based dynamics (PBD) solid-disc relaxation (`Relaxation`) preventing inter-ship penetration and preserving organic swarm layout. |
+| `Game.Engine/Core/Steering/Flocking.cs` | `Flocking` | Momentum-conserving continuous spring-dashpot-alignment-cohesion swarm solver (`RelaxationContinuous`, zero-alloc for `N <= 128`, Newton's 3rd Law zero-mean across settled ships, lateral spawn isolation) plus backward-compatible `RelaxationLegacyPBD` fallback. |
 | `Game.Engine/Core/Steering/FleetMath.cs` | `FleetMath` | Fleet centroid (`FleetCenterNaive`) and average momentum (`FleetMomentum`) vector calculations. |
 
 ---
@@ -74,7 +76,7 @@ Kinematic calculations and spatial offsets for multi-ship formations.
 
 | File Path | Key Classes / Enums | Responsibilities & Invariants |
 | :--- | :--- | :--- |
-| `Game.API.Common/Models/Hook.cs` | `Hook` | **The central server configuration and physics tuning hub**. Holds `BaseThrust`, `Drag`, `BulletLifeTable`, `StepTime`, `ShotCooldownTimeM/B`, `TurnRate`, `SpeedDip`, `WorldSize`, and game mode switches. |
+| `Game.API.Common/Models/Hook.cs` | `Hook` | **The central server configuration and physics tuning hub**. Holds `BaseThrust`, `ShotThrust`, `BaseThrustConverter`, `ShotThrustConverter`, `BulletLifeTable`, `StepTime`, `CalculateShotCooldown`, `CalculateShotThrust`, `CalculateTurnRate`, `CalculateBoostPeak`, `CalculateBoostTurnRate`, `TurnRate`/`TurnRateMulti`/`TurnRateRampHalfN`, `SpeedDip`, boost/split/abandon tuning parameters, `WorldSize`, and game mode switches. |
 | `Game.API.Common/Models/Sprites.cs` | `Sprites` (enum) | Enumeration of all server/client sprite IDs (`ship_cyan`, `bullet_cyan`, `boom`, `seeker_pickup`, etc.). |
 | `Game.API.Common/Models/Leaderboard.cs` | `Leaderboard`, `Entry` | Leaderboard data contracts and score serializations. |
 | `Game.API.Common/Models/BroadcastEvent.cs` | `BroadcastEvent` | Events broadcast to clients (kills, captures, announcements). |
@@ -103,7 +105,8 @@ Pixi.js WebGL client application.
 | `Game.Engine/wwwroot/src/rendering/renderer.ts` | `Renderer` | PixiJS WebGL canvas setup, viewport scaling, layer containers (`pixi-layers`), and stage render passes. |
 | `Game.Engine/wwwroot/src/rendering/camera.ts` | `Camera` | Smooth camera following with lag-decay interpolation and viewport scaling. |
 | `Game.Engine/wwwroot/src/rendering/interpolator.ts` | `Interpolator` | Inter-tick entity kinematic interpolation and extrapolation between server network snapshots. |
-| `Game.Engine/wwwroot/src/rendering/atlasLoader.ts` | `preloadAllAssets` | Headless sprite atlas and asset preloading. |
+| `Game.Engine/wwwroot/src/rendering/atlasLoader.ts` | `preloadAllAssets` | Headless sprite atlas, text metrics prewarm, and asset preloading. |
+| `Game.Engine/wwwroot/src/rendering/fastContainers.ts` | `FastSwapContainer`, `FastParticleContainer` | O(1) swap-pop entity container and GPU-batched `SCREEN`-blended particle container bypassing `pixi-layers` per-particle sort. |
 | `Game.Engine/wwwroot/src/models/cache.ts` | `Cache` | Client-side mirrored entity store (`bodies`, `groups`) indexed by ID. |
 | `Game.Engine/wwwroot/src/models/textureLoader.ts` | `TextureLoader` | Pixi texture cache and sprite sheet coordinator. |
 | `Game.Engine/wwwroot/src/models/textureMap.ts` | `textureMap` | Coordinate offsets and frame mappings for sprite sheet textures. |
@@ -114,6 +117,11 @@ Pixi.js WebGL client application.
 | `Game.Engine/wwwroot/src/ui/controls.ts` | `Controls` | Mouse and keyboard input aggregator (thrust, boost, aim angle, fire). |
 | `Game.Engine/wwwroot/src/ui/settings.ts` | `Settings`, `DEFAULT_SETTINGS`, `sanitizeSettings` | `localStorage` (`spaceone_settings`) preferences, top-right graphics/audio bar, and live modal synchronization. |
 | `Game.Engine/wwwroot/src/ui/toast.ts` | `showConnectionErrorToast`, `dismissToast` | Toast notification manager matching original Spaceone.io error toast fidelity. |
+| `Game.Engine/wwwroot/src/data/changelog.json` | Captain's Log data | Curated reverse-chronological player-facing changelog archive (entries `<= 2018-11-12` immutable). |
+| `Game.Engine/wwwroot/src/models/changelog.ts` | `ChangelogEntry`, `formatChangelogDate` | TypeScript interface and UTC display date formatter for Captain's Log entries. |
+| `Game.Engine/wwwroot/src/ui/changelog.ts` | `initChangelog` | Renders main menu Captain's Log teaser button, semantic modal history list, and unread cookie badge. |
+| `Game.Engine/wwwroot/src/data/featuredVideos.json` | Featured videos data | Default and language-gated (`de`, `es`) YouTube video IDs for the main menu embed. |
+| `Game.Engine/wwwroot/src/ui/featuredVideo.ts` | `initFeaturedVideo` | Selects and mounts a localized featured YouTube gameplay embed inside `#player`. |
 | `Game.Engine/wwwroot/src/audio/audioManager.ts` | `AudioManager`, `audioManager` | Native Web Audio API engine: submix buses, DynamicsCompressor, spatial culling/panning, cooldowns, and priority voice stealing. |
 | `Game.Engine/wwwroot/src/audio/soundManifest.ts` | `SOUND_MANIFEST`, `SoundId`, `SoundPriority` | Vite glob audio manifest and per-cue mixing, concurrency, and variant configuration. |
 | `Game.Engine/wwwroot/src/audio/gameAudio.ts` | `GameAudio` | High-level gameplay audio facade translating entity snapshots, fleet events, and UI triggers into spatialized SFX. |
@@ -171,12 +179,35 @@ Autonomous context-steering bot framework and genetic evolution controllers.
 
 | File Path | Purpose & Responsibilities |
 | :--- | :--- |
-| `analysis/core/binary_reader.py` | Low-level binary decoding of original Spaceone `.bin` telemetry captures. |
+| `analysis/pyproject.toml` | Isolated `uv` project (`numpy`, `scipy`, `pytest`, `plotly`) for `analysis/`. |
+| `analysis/cli.py` | Unified CLI (`python -m analysis dejitter\|extract-slices\|verify-parity\|identify\|mine-clips\|twin`). |
+| `analysis/core/binary_reader.py` | Compatibility wrapper delegating to `tools.recorder.original_format._BinaryReader`. |
+| `analysis/core/packet_parser.py` | Compatibility wrapper delegating to `tools.recorder.original_format` decoders. |
+| `analysis/core/session_loader.py` | Playback iterators & `load_world_update_stream` backed by `tools.recorder.original_format`. |
 | `analysis/core/dataset_extractor.py` | Ingestion of raw recordings into structured kinematic trajectory datasets. |
-| `analysis/core/kinematics.py` | Velocity, acceleration, drag, and curvature calculations from telemetry. |
-| `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds, and shot cooldown formulas. |
-| `analysis/experiments/02_movement_models/` | Trajectory loss comparison and kinematic model parameter fitting. |
-| `analysis/experiments/03_flocking_physics/README.md` | Flocking formation dynamics, local cursor compaction, in-flock velocity variance experiments, and multi-body modeling directives. |
+| `analysis/core/kinematics.py` | Angle wrapping and trajectory RMSE utilities (legacy linear-drag helper deprecated). |
+| `analysis/units/coordinate_scaler.py` | Explicit `ORIGINAL_PX <-> VIEWPORT_NORM <-> REMAKE_UNITS` conversions & bounded `orig_camera_zoom(N)`. |
+| `analysis/lag/clock_reconstructor.py` | Paxson lower-convex-hull server tick & variable arrival-lag estimator with ZOH repeat tagging. |
+| `analysis/lag/observation_operator.py` | Wire `int32` truncation + original backward lerp (`100 ms`) & remake forward dead-reckoning models. |
+| `analysis/telemetry/regime_slicer.py` | Session-split extractor across 6 canonical regimes (`n1_cruise_turn`, `boost_split`, `multi_small_cruise`, `multi_large_cruise`, `multi_hard_uturn`, `spawn_shootback_births`). |
+| `analysis/simulator/state.py` | `HookConfig` (loaded from C# `Hook.Default`), `ShipState`, `FleetState`, `TickControl`. |
+| `analysis/simulator/components.py` | Swappable `Steering`, `Propulsion`, `BoostSplit`, `Flocking` (`RemakePositionPBD`, `VelocityCoupledXPBD`, `ContinuousSpringDamper`), and `Lifecycle` components. |
+| `analysis/simulator/engine.py` | `FleetSimulator` mirroring exact `World.StepAt` lifecycle order (including 1-tick boost activation quirk). |
+| `analysis/bridge/csharp_runner.py` | Subprocess bridge executing `Game.Engine --dump-default-hook` & `--physics-sim`. |
+| `analysis/bridge/verify_parity.py` | 14-scenario Golden-Trace Parity Gate verifying C# $\leftrightarrow$ Python `< 1e-3` units. |
+| `analysis/metrics/scorecard.py` | Layered scorecard: 1-step innovation AIC/BIC, rollout horizons, Wasserstein RDF/NN/aspect, speed CV, heading std, chatter rate, phase lag, 60 FPS rendered mVW RMSE, and spawn shootback curve error. |
+| `analysis/identification/force_maps.py` | Katz/Lukeman 2D moving-frame anisotropic pairwise force maps. |
+| `analysis/identification/wsindy_flocking.py` | Weak-form sparse regression (`WSINDy` / `STRidge`) for interacting particle flocking laws. |
+| `analysis/identification/optimizer.py` | Two-stage teacher-forced + rollout parameter optimizer. |
+| `analysis/recorder_bridge/digital_twin.py` | Golden clip miner, OOB-safe Digital Twin `.s1rec` builder (C# or Python), and `ffmpeg` side-by-side / 50%-alpha overlay MP4 comparator. |
+| `analysis/experiments/01_invariants/` | Ground-truth measurement scripts: bullet lifetimes, bullet speeds (incl. `analysis/experiments/01_invariants/bullet_speeds/run_bullet_speed_benchmark.py`), shot cooldowns, abandoned lifetimes, and danger zone decay. |
+| `analysis/experiments/02_movement_models/` | Trajectory tracking (`compare_trajectories.py`, true `dbf` inputs), model zoo tuner (`model_tuner.py`, default `dbf` inputs & innovation AIC/BIC), `run_movement_benchmark.py` (unbiased `\|dx\|/5` cruise & held-out turning H15 vs. pre-PR-5 legacy), and `run_boost_split_benchmark.py` (split rule comparison, held-out boost rollouts, abandon dispersion/drag, and cooldown floor vs. pre-PR-7 legacy). |
+| `analysis/experiments/03_flocking_physics/run_flocking_dissection.py` | Semi-implicit Euler residual test, force maps, and WSINDy dissection runner. |
+| `analysis/experiments/03_flocking_physics/run_flocking_benchmark.py` | Layered scorecard comparison of `ContinuousSwarm (live PR 6)`, `PR5VelocityCoupledPBD`, `LegacyPositionPBD (coupling=0)`, and `ExperimentalSpringDamper`. |
+| `analysis/experiments/03_flocking_physics/run_spawn_shootback_analysis.py` | Original `Cell.cpp` 60 FPS rendered newborn curves (`mVW`) and raw wire curves vs. live and pre-PR-4 C# `Game.Engine`. |
+| `analysis/experiments/03_flocking_physics/README.md` | Flocking formation dynamics, spawn shootback findings, and calibration history. |
+| `analysis/tests/` | Automated `pytest` suite covering lag recovery, unit scaling, simulator invariants, C# parity, metrics/WSINDy, and Digital Twin `.s1rec` validity. |
+| `analysis/verify_codebase_map.py` | Zero-dependency stdlib validator verifying every file path in this atlas exists. |
 
 ---
 

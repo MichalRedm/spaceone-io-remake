@@ -107,7 +107,7 @@ namespace Game.Engine.Core
             return new string(chars);
         }
 
-        public World(Hook hook, GameConfiguration gameConfiguration)
+        public World(Hook hook, GameConfiguration gameConfiguration, bool enableStepTimer = true)
         {
             this.GameConfiguration = gameConfiguration;
             OffsetTicks = DateTime.Now.Ticks;
@@ -119,17 +119,27 @@ namespace Game.Engine.Core
 
             this.FoodSpawner = new FoodSpawner(this);
             InitializeSystemActors();
-            InitializeStepTimer();
+            if (enableStepTimer)
+                InitializeStepTimer();
         }
 
         // main entry to the world. This will be called every Hook.StepSize milliseconds
         public void Step()
         {
+            var start = DateTime.Now;
+            uint nowMs = (uint)((start.Ticks - OffsetTicks) / 10000);
+            StepAt(nowMs);
+            CheckTimings(start);
+        }
+
+        /// <summary>
+        /// Advances the world simulation deterministically to the specified canonical simulation time in milliseconds.
+        /// </summary>
+        public void StepAt(uint simulationTimeMs)
+        {
             lock (this.Bodies)
             {
-                var start = DateTime.Now;
-                // calculate the new game time
-                Time = (uint)((start.Ticks - OffsetTicks) / 10000);
+                Time = simulationTimeMs;
 
                 // the dynamic index is rebuilt each step
                 RebuildDynamicIndex();
@@ -141,8 +151,6 @@ namespace Game.Engine.Core
 
                 // any bodies that were dirtied, need to be updated
                 UpdateDirtyBodies();
-
-                CheckTimings(start);
             }
         }
 

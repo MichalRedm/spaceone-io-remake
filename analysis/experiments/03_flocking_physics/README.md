@@ -17,7 +17,7 @@ The original Spaceone.io game featured distinct, highly organic fleet swarm mech
 
 Data extracted from 41 binary playback sessions (`reference/space1-original/server-ansible/record/playback/*`) using the scripts in this directory:
 
-### A. Local Cursor Compaction Curve (`tune_compaction_curve.py`, `local_compaction.py`)
+### A. Local Cursor Compaction Curve (`tune_compaction_curve.py`)
 - In the original game, compaction around the cursor was **subtle and localized**:
   - Baseline cruising inter-ship spacing: $\approx 34.9\text{ px}$.
   - Maximum compaction spacing at cursor ($d = 0\text{ px}$): $\approx 33.2\text{ px}$ (a maximum compression of only $\approx 5.0\%$).
@@ -35,27 +35,27 @@ Data extracted from 41 binary playback sessions (`reference/space1-original/serv
 
 ## 3. Current Engine Architecture & Calibration
 
-### A. Localized PBD Spatial Pull & Local Scale (`Flocking.cs`)
-- In `Game.Engine/Core/Steering/Flocking.cs`:
-  - Solid-disc Position-Based Dynamics (PBD) relaxation applies a localized pairwise scale factor:
-    $$\text{localScale} = 0.95 + 0.05 \cdot \mathrm{clamp}\left(\frac{d_{\text{mouse}}}{60.0}, 0.0, 1.0\right)$$
-  - Ships within $60\text{ px}$ of the cursor receive a gentle physical spatial pull (up to $0.4\text{ px}$ per tick at the center), pulling them into the relaxed $0.95\times$ solid bounds.
-  - Because this is a 2D spatial pull rather than a directional heading alteration, small fleets (3–5 ships) maintain their natural 2D formation (triangle/circle) and do not collapse into single-file lines.
+### A. Momentum-Conserving Continuous Swarm Solver (`Flocking.cs`, `Ship.cs`, `Hook.cs`) — PR 6
+- When `Hook.FlockContinuousSolver` is `true` (default) and `FlockVelocityCoupling > 0.0001f`, `Game.Engine/Core/Steering/Flocking.cs` runs a single-pass, zero-allocation (`stackalloc` for `N <= 128`) continuous solver routing impulses through `Ship.PendingFlockImpulse`:
+  - **Smooth pairwise repulsion**: `FlockSolidDiameter = 15.2f` ($\approx 29.2\text{ orig px}$), `FlockPushStiffness = 0.35f`, local 5% cursor modulation.
+  - **Radial contact dashpot damping**: `FlockContactDamping = 0.15f` opposing closing velocity inside `FlockSolidDiameter`.
+  - **Local neighbor velocity alignment**: `FlockAlignmentWeight = 0.20f` inside `FlockAlignmentRadius = 23.4f` ($\approx 45\text{ orig px}$).
+  - **Saturating centroid cohesion**: `FlockCohesionWeight = 0.030f`, half-saturation `FlockCohesionDistance = 18.0f` (`N >= 3` settled ships).
+  - **Exact Newton's 3rd Law**: mean internal impulse across settled ships is subtracted each tick so internal forces never drift the fleet centroid (external cursor compaction pull is excluded from the zero-mean pass).
+- `Ship.Think()` strips previous-tick `Ship.FlockVelocity` before propulsion heading, retains `FlockVelocity * FlockVelocityDamping` (`0.55f`) + `PendingFlockImpulse`, clamps to `0.40f * effectiveSpeed`, and adds it to `Momentum`. Setting `FlockContinuousSolver = false` preserves the legacy multi-iteration Jacobi PBD fallback (`RelaxationLegacyPBD`).
 
-### B. Proximity-Faded Steering (`Fleet.cs`)
-- In `Game.Engine/Core/Fleet.cs`:
-  - When the cursor is distant, ships bias their heading towards the target ray (up to $\omega_{\max} = 0.08\text{ rad} \approx 4.5^\circ$).
-  - As a ship approaches the cursor ($< 100\text{ px}$), this angular convergence smoothly fades to zero:
-    $$\omega_{\text{conv}} = 0.08 \cdot \mathrm{clamp}\left(\frac{d_{\text{mouse}}}{100.0}, 0.0, 1.0\right)$$
-  - Fading to zero prevents ships from crossing the cursor axis, eliminating tornado orbits and high-frequency heading chatter.
+### B. Proximity-Faded Steering (`Fleet.cs`, `Hook.cs`)
+- `Fleet.Think()` reads `Hook.FlockMaxConvergenceAngle` (`0.015f` rad, lowered from `0.08f` in PR 6 to stop lateral pinching) and `Hook.FlockSteeringFadeRadius` (`62.5f` remake units, scaled from `100 orig px`) to smoothly fade angular convergence to zero near the cursor.
 
-### C. Spawn Shootback, Dead-Reckoning Lead & Lateral PBD Isolation (`Hook.cs`, `Fleet.cs`, `Ship.cs`, `Flocking.cs`)
-- Verified across `23` original playback recordings (`120` unclipped true new-ID births, `100` cruising births in `reference/space1-original/server-ansible/record/playback/*`), newborn ships spawn at the exact arithmetic centroid of the existing fleet (`prev_centroid`, `epn_d = 0.61–0.99 px`, zero random box jitter `epn_l = +0.11 px`) and advance tick `0` at reduced speed (`v_ratio ≈ 0.09–0.28x`).
-- Because the original client linearly interpolates settled ships (`m_fOld -> m_fNew`) while initializing newborns at `m_fOld = m_fNew = pos(0)`, newborns first appear dead center (`+1.6` to `+2.8 px` at remake `0.62x` scale) and sweep smoothly backward to `-4.5 px` (`N=5..10`) / `-2.6 px` (`N=11+`) inside the flock. Because the remake client forward dead-reckons all entities (`OriginalPosition + Momentum * timeShift`), spawning at `avgPosition` with slow momentum caused newborns to first appear behind the flock center.
-- **Remake Implementation**:
-  - `Fleet.AddShip()` spawns joining ships (`Ships.Count > 0`) with **zero random jitter** (`ShipAddRadius` remains used only for initial `Ships.Count == 0` spawns) at `avgPosition + avgMomentum * (stepTimeMs * Hook.ShipSpawnForwardLead)` (`stepTimeMs = Hook.StepTime > 0 ? Hook.StepTime : 40f`, `Hook.ShipSpawnForwardLead = 0.50f`), initial `Momentum = avgMomentum * Hook.ShipAddMomentumMultiplier` (`0.20f`), wrapped heading `MathF.Atan2(avgMomentum.Y, avgMomentum.X)`, and `SpawnTicksRemaining = Hook.ShipSpawnRampTicks` (`3` ticks / `120 ms`). This reduces rendered trajectory RMSE vs. original playbacks from `4.3–6.1 px` down to `0.75–2.23 px`.
-  - `Ship.Think()` advances remaining ramp ticks without repeating tick 0 (`progress = (stepIndex + 1) / (slowSteps + 1)` -> `0.60x` slowdown step, then `Hook.ShipSpawnCatchupMultiplier` `1.15f` catch-up for `Fleet.Ships.Count > 2` or `1.00f` for `N <= 2`, then `1.00f`), dipping smoothly inside the flock (peak lag `-5.61 px`, settled `-4.53 px` in `N=5->6 far`, `rk = 0.40`, `0%` backmost for `N >= 3`).
-  - `Flocking.Relaxation` isolates spawning ships (`SpawnTicksRemaining > 0`) by skipping Pass 1/Pass 2 pulls on newborns, scaling pairwise PBD push/weight onto settled ships by `Hook.ShipSpawnSettledPushScale` (`0.0f` by default), and stripping longitudinal projection along `FleetMomentum` on newborns so overlap resolution spreads ships strictly laterally.
+### C. PR 6 Abandoned-Ship Dispersion Discovery (Resolved in PR 7)
+- Across `2,250` abandoned ships (`455` splits), original's server applied **zero** random velocity noise on split (`|v_split| / |v_prev| = 1.000`, `angle diff = 0.00°` median). Its post-split longitudinal speed spread (`CV_4t = 0.142`, `Hstd_4t = 4.50°`) originated from freezing an active `±2.0 px/tick` period-2 server velocity oscillation (`ac1 = -0.996` for `N >= 5`) hidden on screen by original's `100 ms` client EMA. Remake does **not** inject period-2 jitter into active ships; PR 7 replaced isotropic circle noise with ship-velocity-aligned anisotropic uniform noise (`AbandonNoiseVelocity = 0.033f`, `AbandonNoiseLateralRatio = 0.48f`) and calibrated `DragAbandoned = 0.975f`.
+
+### D. Spawn Shootback, Exponential EMA Ringdown & Lateral PBD Isolation (`Hook.cs`, `Fleet.cs`, `Ship.cs`, `Flocking.cs`)
+- Direct inspection of `reference/space1-original/client/wasm-src/Cell.cpp` (`INTERP_TIME = 100 ms`, recursive EMA) plus `950` clean cruising births (`10` recordings) shows settled original ships visually trail wire coordinates by `2.5` ticks while newborns initialize at `m_fOld = m_fNew = pos(0)` (`0 ms` lag). On screen, newborns appear in the front half (`+12.37 mVW` at `N=2`, `+11.82` at `N=3..5`, `+10.37` at `N=6..10`, `+8.94` at `N=11+`), hold for 1 tick (`v_rend = 0.0x`), and sweep smoothly back along $1 - 0.56^k$ into an interior pocket (`-1.5` to `-3.0 mVW`; `-6.88 mVW` at `N=2`).
+- **Remake Implementation (PR 4)**:
+  - `Fleet.AddShip()` spawns joining ships (`Ships.Count > 0`) with **zero random jitter** (`ShipAddRadius` remains used only for initial `Ships.Count == 0` spawns) at `avgPosition + avgMomentum * (stepTimeMs * Hook.ShipSpawnForwardLead)` (`Hook.ShipSpawnForwardLead = 1.70f`), initial `Momentum = avgMomentum * Hook.ShipAddMomentumMultiplier` (`0.05f`), wrapped heading `MathF.Atan2(avgMomentum.Y, avgMomentum.X)`, and `SpawnTicksRemaining = Hook.ShipSpawnRampTicks` (`7` ticks / `280 ms`). Inputs are sanitized for finite/non-negative values.
+  - `Ship.Think()` applies the exponential EMA ramp `1 - (1 - baseMultiplier) * Pow(ShipSpawnRampDecay, stepIndex + 1)` (`Hook.ShipSpawnRampDecay = 0.56f`; falls back to the legacy 2-phase smoothstep + `ShipSpawnCatchupMultiplier` curve when `ShipSpawnRampDecay <= 0` or `>= 1`), floors the velocity-coupled flock impulse cap at `baseCruiseSpeed` while spawning (`wasSpawning`), and sanitizes `FlockVelocityCoupling`, `FlockVelocityDamping`, and `FlockMaxImpulseRatio` (including `NaN` clamp protection).
+  - `Flocking.Relaxation` isolates spawning ships (`SpawnTicksRemaining > 0`) by skipping Pass 1/Pass 2 pulls on newborns, scaling pairwise PBD push/weight onto settled ships by `Hook.ShipSpawnSettledPushScale` (`0.0f` by default), stripping longitudinal projection along `FleetMomentum` on newborns, and applying a deterministic anti-symmetric perpendicular tie-breaker for near-collinear pairs (opening `N=1->2` births smoothly diagonally).
 
 ---
 
@@ -87,15 +87,40 @@ When deeper modeling and optimization are undertaken with more advanced AI model
 
 ## 6. Scripts Inventory
 
+The former flat scratch scripts (`check_orbit.py`, `custom_benchmark.py`, `local_compaction.py`, `measure_cursor_compaction.py`, `sim_compaction.py`, `sim_steering_fade.py`, `true_radius.py`) were consolidated into unified runners backed by the shared `analysis/` spine (preserved in Git history):
+
 | Script | Purpose |
 | :--- | :--- |
+| `run_flocking_dissection.py` | Semi-implicit Euler residual diagnostic (close vs. far neighbors), Katz/Lukeman anisotropic force maps, and weak-form WSINDy sparse regression. |
+| `run_flocking_benchmark.py` | Benchmarks `ContinuousSwarm (live PR 6)`, `PR5VelocityCoupledPBD`, `LegacyPositionPBD (coupling=0)`, and `ExperimentalSpringDamper` on the layered scorecard (Wasserstein RDF/NN/aspect, 10-tick drift error, overlap rate, speed CV, heading std, chatter). |
+| `run_spawn_shootback_analysis.py` | Compares original `Cell.cpp` 60 FPS rendered newborn curves (`N=2, 3..5, 6..10, 11+`, mVW) and legacy raw wire curves against live and pre-PR-4 C# `Game.Engine --physics-sim`. |
 | `measure_in_flock_velocity_variance.py` | Extracts intra-fleet heading standard deviation and 95th percentile from cruising replays. |
 | `tune_compaction_curve.py` | Measures mean neighbor distance as a function of cursor distance (identifying the 5% / 60px curve). |
-| `local_compaction.py` | Compares neighbor spacing near the cursor vs. distant fleet regions. |
-| `measure_cursor_compaction.py` | Telemetry extraction of cursor proximity metrics across multi-ship fleets. |
 | `measure_fleet_radius.py` | Analyzes fleet spatial radius scaling as a function of ship count $N$. |
-| `check_orbit.py` | Evaluates angular velocity and heading changes for ships near the cursor. |
-| `custom_benchmark.py` | Benchmarks simulated flocking metrics against recorded ground-truth telemetry. |
-| `sim_steering_fade.py` | Kinematic simulation of ship steering trajectories with various fade parameters. |
-| `sim_compaction.py` | Evaluates spatial compression dynamics under PBD relaxation. |
-| `true_radius.py` | Measures effective collision packing radius per ship from replay data. |
+| `measure_flocking.py` | Legacy multi-ship flocking summary exporter. |
+| `benchmark_flocking.py` | Legacy 25-step rollout benchmark retained for historical comparison. |
+| `generate_flocking_report.py` | Standalone HTML Chart.js report generator. |
+
+---
+
+## 7. Calibration History & Current Baselines
+
+Baselines captured using the analysis framework with **true unit aim vector `dbf`** (`GameNetworking.cpp:305-382` — `bft` is `BoidFrontTransversal`, strictly `+90°` perpendicular to `dbf` with length `≈ 24√N`, NOT cursor offset; note earlier `tune_compaction_curve.py` / `measure_in_flock_velocity_variance.py` scripts interpreted `|bft|` as cursor distance):
+- **Semi-implicit Euler residual (`run_flocking_dissection.py`, 4 files, 109 slices)**: `close < 26px` (`n=30,266`): `p50=1.0, p95=1.4142, p99=1.4142`; `far > 38px` (`n=7,572`): `p50=0.0, p95=1.4142, p99=1.4142` — confirms original swarm forces acted through **velocity**, not position-only PBD.
+- **WSINDy linear isotropic check (`725,271` force-map samples, `193,328` true-`dbf` weak-form rows)**: $R^2 = 0.4201$ (up from `0.0106` under perpendicular `bft`), with remaining variance driven by period-2 server velocity ripple and non-linear/constraint-projected separation.
+- **Layered benchmark (`run_flocking_benchmark.py`, 18 slices, consistent `world_scale`, 2-tick smoothed original dispersion `speed_cv = 0.0584`, `heading_std = 4.373 deg`)**:
+  - `RemakeVelocityCoupled (live)`: `rdf_wasserstein = 6.445`, `nn_dist_wasserstein = 3.018`, `overlap = 1.89%`, `speed_cv_sim = 0.0334` (`err_2tick = 0.0238`), `heading_std_sim = 3.804 deg` (`err_2tick = 1.393 deg`), `centroid_rmse_h10 = 17.937 orig px`, `chatter = 0.01760`.
+  - `LegacyPositionPBD (coupling=0)`: `rdf_wasserstein = 6.621`, `nn_dist_wasserstein = 3.019`, `overlap = 1.33%`, `speed_cv_sim = 0.0141` (`err_2tick = 0.0453`), `heading_std_sim = 4.078 deg` (`err_2tick = 1.129 deg`), `centroid_rmse_h10 = 17.830 orig px`, `chatter = 0.01708`.
+  - `ContinuousSpringDamper` (un-tuned prototype): `rdf_wasserstein = 31.217`, `nn_dist_wasserstein = 9.723`, `overlap = 2.30%`, `speed_cv_sim = 0.1656` (`err_2tick = 0.1152`), `heading_std_sim = 27.434 deg` (`err_2tick = 27.361 deg`), `centroid_rmse_h10 = 30.126 orig px`, `chatter = 0.03070`.
+- **Spawn shootback (`run_spawn_shootback_analysis.py`, 950 clean births across 10 files, exact `Cell.cpp` 60 FPS rendered mVW comparison)**:
+  - Summary RMSE (`t = 0..320 ms`): live **`0.778 mVW`** (all N) / **`0.442 mVW`** (`N >= 4`) vs. pre-PR-4 legacy `4.689` / `4.338`.
+  - `N=2` (`43` births): `5.742` → **`1.787 mVW`** (`v_ratio RMSE`: `0.183` → **`0.035`**), settled `-11.24` → **`-5.64 mVW`** vs. original `-6.88 mVW`.
+  - `N=3..5` (`212` births): `4.822` → **`0.472 mVW`** (`v_ratio RMSE`: `0.277` → **`0.030`**), `0%` backmost.
+  - `N=6..10` (`317` births): `4.508` → **`0.343 mVW`** (`v_ratio RMSE`: `0.202` → **`0.022`**), `0%` backmost, exact `+10.37 mVW` entry at `t = 0 ms`.
+  - `N=11+` (`378` births): `3.684` → **`0.511 mVW`** (`v_ratio RMSE`: `0.260` → **`0.026`**), `0%` backmost.
+  - *Raw wire comparison (`k=0..5`, intentionally offset to compensate for `Cell.cpp` 100 ms lag vs. Remake 0 ms dead-reckoning)*: `spawn_long_offset_rmse = 11.008 orig px eq`, `spawn_v_ratio_rmse = 0.350`.
+- **PR 6 Clean Zero-`isSplitting` Benchmark (`run_flocking_benchmark.py`, 48 slices, unity scale)**:
+  - `ContinuousSwarm (live PR 6)`: `rdf = 4.855`, `nn = 3.623`, `aspect_ratio = 0.180`, `drift_10t_err = 3.411`, `overlap = 2.70%`, `speed_cv_sim = 0.0212` (`err_2t = 0.0370`), `heading_std_sim = 1.807°` (`err_2t = 2.793°`), `H10 = 7.392 orig px`, `chatter = 0.02080`.
+  - `PR5VelocityCoupledPBD`: `rdf = 6.550`, `nn = 5.511`, `aspect_ratio = 37.317`, `drift_10t_err = 5.453`, `overlap = 2.66%`, `speed_cv_sim = 0.0400` (`err_2t = 0.0207`), `heading_std_sim = 3.194°` (`err_2t = 1.607°`), `H10 = 7.393 orig px`, `chatter = 0.02192`.
+  - `LegacyPositionPBD (coupling=0)`: `rdf = 6.348`, `nn = 5.474`, `aspect_ratio = 37.600`, `drift_10t_err = 4.892`, `overlap = 1.70%`, `speed_cv_sim = 0.0061` (`err_2t = 0.0521`), `heading_std_sim = 3.791°` (`err_2t = 1.475°`), `H10 = 7.448 orig px`, `chatter = 0.02172`.
+  - `ExperimentalSpringDamper`: `rdf = 11.039`, `nn = 5.772`, `aspect_ratio = 29.776`, `drift_10t_err = 25.911`, `overlap = 12.30%`, `speed_cv_sim = 0.3154`, `heading_std_sim = 39.656°`, `H10 = 18.488 orig px`, `chatter = 0.10221`.

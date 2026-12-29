@@ -85,10 +85,7 @@ namespace Game.Engine.Core.Weapons
             this.Color = ship.Color;
 
             var shipCount = Math.Max(1, ship.Fleet.Ships.Count);
-            if (World.Hook.ShotThrust != null && shipCount < World.Hook.ShotThrust.Length)
-                this.ThrustAmount = World.Hook.ShotThrust[shipCount] * World.Hook.ShotThrustConverter;
-            else
-                this.ThrustAmount = (41.00f * MathF.Pow(shipCount, -0.2633f)) * World.Hook.ShotThrustConverter;
+            this.ThrustAmount = World.Hook.CalculateShotThrust(shipCount) * World.Hook.ShotThrustConverter;
 
             this.TimeBirth = World.Time;
             if (World.Hook.BulletLifeTable != null && shipCount < World.Hook.BulletLifeTable.Length)

@@ -105,6 +105,7 @@ python -m py_compile analysis/**/*.py
 
 ### Step 4: Check & Synchronize `.agents/` Context
 Evaluate if your changes triggered any self-maintenance updates (refer to `agent-maintenance` skill):
+- Player-facing feature, fix, visual/audio change, or physics tuning? -> update `Game.Engine/wwwroot/src/data/changelog.json` following [`.agents/rules/changelog_standards.md`](../../rules/changelog_standards.md)
 - Updated kinematics or equations? -> update [`.agents/context/physics_model.md`](../../context/physics_model.md)
 - Added or modified network models? -> update [`.agents/context/network_protocol.md`](../../context/network_protocol.md)
 - Completed milestone or roadmap goals? -> check off `[x]` in [`.agents/project_context.md`](../../project_context.md)
@@ -174,6 +175,7 @@ To prevent escaping errors and broken markdown on Windows/PowerShell shells, **n
 ## Verification
 - [x] `dotnet build Game.Engine.sln` succeeded with 0 errors
 - [x] `npm run build` succeeded in `Game.Engine/wwwroot`
+- [x] Captain's Log (`changelog.json`) updated per `changelog_standards.md` (or N/A — internal change)
 - [x] `git log origin/main..HEAD --oneline` contains only commits intended for this PR
 - [x] <Specific gameplay, kinematic benchmark, or manual verification performed>
 ```

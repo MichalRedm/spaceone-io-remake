@@ -21,9 +21,9 @@ const state = {
 
   // Ship
   shipColor: "cyan",
-  shipSize: 3.1,
+  shipSize: 2.81,
   shipAngle: 0,
-  boostHullSize: 2.8,
+  boostHullSize: 2.81,
   boostHullAlpha: 1.0,
   dashOffsetX: -75,
   dashOffsetY: 0,
@@ -530,9 +530,9 @@ function setupUI() {
     if (zoomSlider) zoomSlider.value = "1.5";
     getEl("zoom-val").textContent = "1.5x";
 
-    state.shipSize = 3.1;
+    state.shipSize = 2.81;
     state.shipAngle = 0;
-    state.boostHullSize = 2.8;
+    state.boostHullSize = 2.81;
     state.boostHullAlpha = 1.0;
     state.dashOffsetX = -80;
     state.dashOffsetY = 0;
@@ -556,12 +556,12 @@ function setupUI() {
     state.boomDebrisCount = 5;
 
     // Update inputs
-    getEl<HTMLInputElement>("ship-size").value = "3.1";
-    getEl("ship-size-val").textContent = "3.10";
+    getEl<HTMLInputElement>("ship-size").value = "2.81";
+    getEl("ship-size-val").textContent = "2.81";
     getEl<HTMLInputElement>("ship-angle").value = "0";
     getEl("ship-angle-val").textContent = "0°";
-    getEl<HTMLInputElement>("boost-hull-size").value = "2.80";
-    getEl("boost-hull-size-val").textContent = "2.80";
+    getEl<HTMLInputElement>("boost-hull-size").value = "2.81";
+    getEl("boost-hull-size-val").textContent = "2.81";
     getEl<HTMLInputElement>("boost-hull-alpha").value = "1.0";
     getEl("boost-hull-alpha-val").textContent = "1.00";
     getEl<HTMLInputElement>("dash-offset-x").value = "-80";

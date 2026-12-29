@@ -30,6 +30,8 @@ export class Camera {
   size: Dimension2;
   /** Field of view angle in radians. */
   fieldOfView: number;
+  /** Precomputed `Math.tan(fieldOfView)` for viewport updates. */
+  private readonly tanFov: number;
   /** Calculated viewport boundaries in world units. */
   viewport: {
     left: number;
@@ -54,6 +56,7 @@ export class Camera {
     this.lookat = [0, 0];
     this.size = size;
     this.fieldOfView = settings.fieldOfView || Math.PI / 4.0;
+    this.tanFov = Math.tan(this.fieldOfView);
     this.viewport = {
       left: 0,
       right: 0,
@@ -71,7 +74,7 @@ export class Camera {
    */
   updateViewport(): void {
     this.aspectRatio = this.size.width / this.size.height;
-    this.viewport.width = this.distance * Math.tan(this.fieldOfView);
+    this.viewport.width = this.distance * this.tanFov;
     this.viewport.height = this.viewport.width / this.aspectRatio;
     this.viewport.left = this.lookat[0] - this.viewport.width / 2.0;
     this.viewport.top = this.lookat[1] - this.viewport.height / 2.0;
@@ -79,6 +82,19 @@ export class Camera {
     this.viewport.bottom = this.viewport.top + this.viewport.height;
     this.viewport.scale[0] = this.size.width / this.viewport.width;
     this.viewport.scale[1] = this.size.height / this.viewport.height;
+  }
+
+  /**
+   * Updates both camera look-at position and zoom distance with a single viewport recalculation.
+   *
+   * @param position - Target world position vector.
+   * @param z - Target camera distance in world units.
+   */
+  setView(position: Vector2, z: number): void {
+    this.lookat[0] = position.x;
+    this.lookat[1] = position.y;
+    this.distance = z;
+    this.updateViewport();
   }
 
   /**
