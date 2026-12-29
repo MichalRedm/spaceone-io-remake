@@ -1,0 +1,26 @@
+{
+  "default": [
+    { "id": "C5tp00l_3Is" },
+    { "id": "LPutbtJ2UVM" },
+    { "id": "uiSH-T8jRds" },
+    {
+      "id": "z0GGATBFfQg",
+      "channel": "antileixo",
+      "note": "No commentary (music only)"
+    }
+  ],
+  "localized": {
+    "de": [
+      {
+        "id": "JTHTjTC9-kw",
+        "channel": "Paluten"
+      }
+    ],
+    "es": [
+      {
+        "id": "6OYueeto_6o",
+        "channel": "iTownGamePlay"
+      }
+    ]
+  }
+}
