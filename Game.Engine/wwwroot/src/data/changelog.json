@@ -1,5 +1,11 @@
 ﻿[
     {
+        "date": "2026-12-29",
+        "changes": [
+            "Fixed connection error toast flashing on page refresh"
+        ]
+    },
+    {
         "date": "2026-12-28",
         "changes": [
             "Eliminated freezes and lag in large fleet battles",
