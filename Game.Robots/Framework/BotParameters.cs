@@ -84,7 +84,7 @@ public class BotParameters
     /// <summary>Probability (0–1) for beginners to briefly hesitate before firing at a target.</summary>
     public float FireHesitationChance { get; set; } = 0.0f;
     /// <summary>Maximum angular alignment error in radians allowed to pull the trigger.</summary>
-    public float FiringAngleTolerance { get; set; } = 0.16f;
+    public float FiringAngleTolerance { get; set; } = 0.09f;
     /// <summary>Milliseconds before shot cooldown completes to begin pre-aiming.</summary>
     public int PreAimWindowMs { get; set; } = 70;
 
@@ -176,7 +176,7 @@ public class BotParameters
         PredictiveAimFactor = Math.Clamp(SmoothStep(0.08f, 0.92f, s) * Jitter(1f, 0.06f), 0f, 1f);
         AimInFlightDirectionWeight = Math.Clamp(Lerp(0.92f, 0f, SmoothStep(0.05f, 0.50f, s)) * Jitter(1f, 0.08f), 0f, 0.95f);
         FireHesitationChance = Math.Clamp(Lerp(0.55f, 0f, SmoothStep(0.05f, 0.48f, s)) * Jitter(1f, 0.12f), 0f, 0.65f);
-        FiringAngleTolerance = Math.Clamp(Lerp(0.62f, 0.075f, MathF.Pow(s, 0.85f)), 0.06f, 0.68f);
+        FiringAngleTolerance = Math.Clamp(Lerp(0.18f, 0.045f, MathF.Pow(s, 0.85f)), 0.04f, 0.20f);
         ReactionLatencyMs = (int)Math.Clamp(Jitter(Lerp(480f, 65f, MathF.Pow(s, 0.85f)), 0.08f), 50f, 560f);
         PreAimWindowMs = (int)Math.Clamp(Lerp(95f, 55f, s), 45f, 110f);
         DangerZoneBuffer = Math.Clamp(Lerp(110f, 340f, s), 90f, 380f);

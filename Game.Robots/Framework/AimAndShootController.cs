@@ -9,29 +9,103 @@ using System.Numerics;
 /// </summary>
 public sealed class AimAndShootController
 {
+    private enum ShotConfirmState
+    {
+        None = 0,
+        AwaitingCooldownReset = 1,
+        HoldingForVolleySpawn = 2
+    }
+
+    private ShotConfirmState _confirmState;
     private long _flickStartTime;
     private long _abortUntil;
     private long _confirmUntil;
+    private long _cooldownResetGameTime;
     private Vector2 _lockedAimOffset;
     private float _flickJitterAngle;
     private bool _hasFlickJitter;
     private long _hesitateUntil;
     private bool _rolledHesitationForShot;
 
-    /// <summary>True while holding the aim vector awaiting server cooldown confirmation after firing.</summary>
-    public bool IsConfirmingShot => _confirmUntil > 0;
+    /// <summary>True while holding the aim vector awaiting server cooldown confirmation and volley spawn.</summary>
+    public bool IsConfirmingShot => _confirmState != ShotConfirmState.None;
 
     /// <summary>Resets all flick timers, confirmation holds, and per-flick jitter state.</summary>
     public void Reset()
     {
+        _confirmState = ShotConfirmState.None;
         _flickStartTime = 0;
         _abortUntil = 0;
         _confirmUntil = 0;
+        _cooldownResetGameTime = 0;
         _lockedAimOffset = Vector2.Zero;
         _flickJitterAngle = 0f;
         _hasFlickJitter = false;
         _hesitateUntil = 0;
         _rolledHesitationForShot = false;
+    }
+
+    /// <summary>
+    /// Maintains the locked aim vector across the server's 2-tick firing pipeline:
+    /// tick T0 consumes ShootRequested, resets CooldownShoot, and queues ShipWeaponVolley;
+    /// tick T0+1 executes ShipWeaponVolley.Think() using Fleet.AimTarget to spawn bullets.
+    /// Returns <c>true</c> while claiming the cursor for this tick.
+    /// </summary>
+    public bool TryContinueShotHold(HumanoidBot bot)
+    {
+        if (bot == null || _confirmState == ShotConfirmState.None)
+            return false;
+
+        if (_confirmState == ShotConfirmState.AwaitingCooldownReset)
+        {
+            if (bot.CooldownShoot < 0.99f)
+            {
+                // Server tick T0 accepted the shot and queued ShipWeaponVolley;
+                // hold locked aim through tick T0+1 so bullets fire on target.
+                _confirmState = ShotConfirmState.HoldingForVolleySpawn;
+                _cooldownResetGameTime = bot.GameTime;
+                _confirmUntil = bot.GameTime + 110;
+                HoldLockedAim(bot, keepTrigger: false);
+                return true;
+            }
+
+            if (bot.GameTime >= _confirmUntil)
+            {
+                ClearConfirmHold();
+                return false;
+            }
+
+            HoldLockedAim(bot, keepTrigger: true);
+            return true;
+        }
+
+        // HoldingForVolleySpawn: release once server GameTime advances to T0+1 (volley has fired)
+        // or the safety timeout expires.
+        if (bot.GameTime > _cooldownResetGameTime || bot.GameTime >= _confirmUntil)
+        {
+            ClearConfirmHold();
+            return false;
+        }
+
+        HoldLockedAim(bot, keepTrigger: false);
+        return true;
+    }
+
+    private void HoldLockedAim(HumanoidBot bot, bool keepTrigger)
+    {
+        Vector2 heldTarget = bot.Position + _lockedAimOffset;
+        bot.Cursor.SetTarget(heldTarget, speed: MathF.Max(bot.Parameters.FlickAimSpeed, 0.95f));
+        if (keepTrigger)
+            bot.ShootAt(heldTarget);
+    }
+
+    private void ClearConfirmHold()
+    {
+        _confirmState = ShotConfirmState.None;
+        _confirmUntil = 0;
+        _cooldownResetGameTime = 0;
+        _hasFlickJitter = false;
+        _flickStartTime = 0;
     }
 
     /// <summary>
@@ -58,23 +132,9 @@ public sealed class AimAndShootController
         if (!float.IsFinite(targetVel.X) || !float.IsFinite(targetVel.Y))
             targetVel = Vector2.Zero;
 
-        // 1. Brief shot-confirmation hold: keep aim and trigger active until the server resets
-        // CooldownShoot (< 0.99) or 95 ms elapses so a turn-back cannot overwrite AimTarget before World.Step().
-        if (_confirmUntil > 0)
-        {
-            if (bot.CooldownShoot < 0.99f || bot.GameTime >= _confirmUntil)
-            {
-                _confirmUntil = 0;
-                _hasFlickJitter = false;
-                _flickStartTime = 0;
-                return false;
-            }
-
-            Vector2 heldTarget = bot.Position + _lockedAimOffset;
-            bot.Cursor.SetTarget(heldTarget, speed: bot.Parameters.FlickAimSpeed);
-            bot.ShootAt(heldTarget);
+        // 1. 2-phase shot-confirmation hold: keep aim locked through T0 (cooldown reset) and T0+1 (volley spawn).
+        if (TryContinueShotHold(bot))
             return true;
-        }
 
         // 2. Opportunistic abort refractory window (food / abandoned-ship targets only).
         if (allowAbort && bot.GameTime < _abortUntil)
@@ -163,20 +223,27 @@ public sealed class AimAndShootController
 
         float desiredAngle = MathF.Atan2(toAim.Y, toAim.X) + _flickJitterAngle;
 
-        // Beginners couple aim toward their current flight heading instead of snapping instant 180° backshots.
+        // Beginners struggle with wide off-axis / backwards flick shots; only shoot targets within
+        // their comfortable forward arc instead of firing sideways into empty space.
         float flightWeight = bot.Parameters.AimInFlightDirectionWeight;
-        if (flightWeight > 0.02f && float.IsFinite(flightDir.X) && float.IsFinite(flightDir.Y) && flightDir.LengthSquared() > 1e-4f)
+        if (flightWeight > 0.05f && float.IsFinite(flightDir.X) && float.IsFinite(flightDir.Y) && flightDir.LengthSquared() > 1e-4f)
         {
             float flightAngle = MathF.Atan2(flightDir.Y, flightDir.X);
-            float diff = WrapAngle(desiredAngle - flightAngle);
-            desiredAngle = flightAngle + diff * (1f - flightWeight * 0.85f);
+            float offAxis = MathF.Abs(WrapAngle(desiredAngle - flightAngle));
+            float maxBeginnerArc = BotParameters.Lerp(MathF.PI, 1.05f, flightWeight);
+            if (offAxis > maxBeginnerArc)
+            {
+                _flickStartTime = 0;
+                _hasFlickJitter = false;
+                return false;
+            }
         }
 
-        float aimRadius = MathF.Max(160f, dist);
+        float aimRadius = MathF.Max(260f, dist);
         Vector2 aimPoint = bot.Position + new Vector2(MathF.Cos(desiredAngle), MathF.Sin(desiredAngle)) * aimRadius;
 
         // Under urgent dodge when CanShoot is true, only fire if already nearly aligned so we do not sacrifice evasion.
-        if (deferForUrgentDodge && !bot.Cursor.IsAimedAtNextTick(bot.GameTime, aimPoint, 0.35f))
+        if (deferForUrgentDodge && !bot.Cursor.IsAimedAtNextTick(bot.GameTime, aimPoint, 0.22f))
         {
             return false;
         }
@@ -190,14 +257,16 @@ public sealed class AimAndShootController
                 _flickStartTime = bot.GameTime;
 
             float tol = bot.Parameters.FiringAngleTolerance + extraTolerance;
-            long maxFlickWait = Math.Max(120L, (long)(bot.Parameters.ReactionLatencyMs * 0.75f));
+            long maxFlickWait = Math.Max(260L, (long)(bot.Parameters.ReactionLatencyMs * 1.4f));
             bool aligned = bot.Cursor.IsAimedAtNextTick(bot.GameTime, aimPoint, tol);
             long elapsed = bot.GameTime - _flickStartTime;
 
-            if (aligned || (!allowAbort && elapsed >= maxFlickWait && bot.Cursor.IsAimedAtNextTick(bot.GameTime, aimPoint, MathF.Max(tol, 0.55f))))
+            if (aligned || (!allowAbort && elapsed >= maxFlickWait && bot.Cursor.IsAimedAtNextTick(bot.GameTime, aimPoint, MathF.Max(tol, 0.18f))))
             {
                 _lockedAimOffset = aimPoint - bot.Position;
-                _confirmUntil = bot.GameTime + 95;
+                _confirmState = ShotConfirmState.AwaitingCooldownReset;
+                _cooldownResetGameTime = 0;
+                _confirmUntil = bot.GameTime + 160;
                 bot.ShootAt(aimPoint);
                 _rolledHesitationForShot = false;
                 _flickStartTime = 0;

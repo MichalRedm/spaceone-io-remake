@@ -216,7 +216,7 @@ public class CruisingStrategy : IStrategy
                     chosenTarget.Momentum,
                     myFleet.Momentum,
                     usePredictiveLead: true,
-                    extraTolerance: 0.08f,
+                    extraTolerance: 0.04f,
                     allowAbort: true,
                     deferForUrgentDodge: true))
                 {
@@ -345,7 +345,7 @@ public class CruisingStrategy : IStrategy
             clusterVel,
             myMomentum,
             usePredictiveLead: true,
-            extraTolerance: 0.08f,
+            extraTolerance: 0.04f,
             allowAbort: true,
             deferForUrgentDodge: true);
     }

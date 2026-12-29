@@ -145,8 +145,12 @@ public class HumanoidBot : Robot
             _lastStrategyChange = GameTime;
         }
 
-        // 4. Execute Strategy
-        ActiveStrategy?.Execute(this);
+        // 4. Maintain locked aim vector through server cooldown reset and 1-tick ShipWeaponVolley spawn
+        // so strategy switches or dodging never twist newly fired bullets off target.
+        if (!AimController.TryContinueShotHold(this))
+        {
+            ActiveStrategy?.Execute(this);
+        }
 
         // Emergency Danger Zone Override: if already outside arena bounds, steer decisively inward.
         if (MathF.Abs(Position.X) > EffectiveWorldSize || MathF.Abs(Position.Y) > EffectiveWorldSize)

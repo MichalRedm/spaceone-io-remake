@@ -298,7 +298,7 @@ public class EngageStrategy : IStrategy
                 escOrbVel,
                 myFleet.Momentum,
                 usePredictiveLead: true,
-                extraTolerance: 0.12f,
+                extraTolerance: 0.05f,
                 allowAbort: true,
                 deferForUrgentDodge: true))
             {
@@ -322,7 +322,7 @@ public class EngageStrategy : IStrategy
                 midClusterVel,
                 myFleet.Momentum,
                 usePredictiveLead: true,
-                extraTolerance: 0.08f,
+                extraTolerance: 0.04f,
                 allowAbort: true,
                 deferForUrgentDodge: true))
             {
