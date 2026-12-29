@@ -192,6 +192,7 @@ Every PR description must follow this structure:
 ## Verification
 - [x] `dotnet build Game.Engine.sln` succeeded with 0 errors
 - [x] Client bundle built cleanly (`npm run build` in `Game.Engine/wwwroot`)
+- [x] Captain's Log (`changelog.json`) updated per `.agents/rules/changelog_standards.md` (or N/A — internal change)
 - [x] <Specific gameplay, kinematic benchmark, or manual verification performed>
 ```
 
@@ -257,5 +258,6 @@ When creating GitHub Issues for new features, bug reports, physics discrepancies
 ## 7. Context Self-Maintenance Check
 
 Before submitting a Pull Request for significant changes:
+- For any player-facing change, update `Game.Engine/wwwroot/src/data/changelog.json` following `.agents/rules/changelog_standards.md`.
 - Check if `.agents/project_context.md`, `.agents/context/physics_model.md`, `.agents/context/architecture_overview.md`, `.agents/context/network_protocol.md`, or `.agents/rules/` require updates to reflect the new state.
 - Include those context updates in the branch commits.
