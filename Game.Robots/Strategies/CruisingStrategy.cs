@@ -56,8 +56,8 @@ public class CruisingStrategy : IStrategy
         {
             _lastLeaderHuntDecision = bot.GameTime;
             float readiness = bot.Parameters.Playstyle.Equals("Cautious", StringComparison.OrdinalIgnoreCase)
-                ? BotParameters.SmoothStep(3f, 12f, myShips)
-                : (myShips >= 3 ? 1f : 0f);
+                ? BotParameters.SmoothStep(4f, 12f, myShips)
+                : (myShips >= 4 ? 1f : 0f);
             float effectiveTendency = bot.Parameters.LeaderHuntTendency * readiness;
 
             if (Random.Shared.NextDouble() < effectiveTendency)
@@ -137,13 +137,14 @@ public class CruisingStrategy : IStrategy
 
                 Vector2 toT = t.Position - myCenter;
                 float dSq = toT.LengthSquared();
-                if (_isHuntingLeader && myShips >= 6 && leaderDir != Vector2.Zero)
+                if (_isHuntingLeader && myShips >= 5 && leaderDir != Vector2.Zero)
                 {
                     if (dSq > maxConeDist * maxConeDist) continue;
                     if (!isAbandoned && dSq > 1f)
                     {
+                        float minDot = myShips < 12 ? 0.20f : 0.65f;
                         float dot = Vector2.Dot(toT / MathF.Sqrt(dSq), leaderDir);
-                        if (dot < 0.68f) continue;
+                        if (dot < minDot) continue;
                     }
                 }
 
@@ -163,7 +164,7 @@ public class CruisingStrategy : IStrategy
             }
         }
 
-        ConsiderList(bot.SensorAbandoned.AllVisibleAbandoned, isAbandoned: true, maxConeDist: 340f);
+        ConsiderList(bot.SensorAbandoned.AllVisibleAbandoned, isAbandoned: true, maxConeDist: 460f);
 
         if (myShips < bot.Parameters.TargetFleetSize)
         {
@@ -204,7 +205,10 @@ public class CruisingStrategy : IStrategy
 
             // Shoot visible abandoned ships or food ahead while cruising toward them.
             bool shouldShootTarget = chosenIsAbandoned || (myShips > 0 && myShips < bot.Parameters.TargetFleetSize);
-            if (shouldShootTarget && Vector2.DistanceSquared(chosenTarget.Position, myCenter) < 420f * 420f)
+            float maxTargetShootRange = chosenIsAbandoned
+                ? 420f
+                : BotParameters.Lerp(260f, 420f, BotParameters.SmoothStep(0.05f, 0.45f, bot.Parameters.SkillLevel));
+            if (shouldShootTarget && Vector2.DistanceSquared(chosenTarget.Position, myCenter) < maxTargetShootRange * maxTargetShootRange)
             {
                 if (bot.AimController.TryAimAndShoot(
                     bot,
@@ -283,7 +287,7 @@ public class CruisingStrategy : IStrategy
             return false;
 
         long sinceBoost = bot.GameTime - bot.LastBoostTime;
-        if (sinceBoost < bot.AbandonBufferMs + 60 || sinceBoost > 2800)
+        if (sinceBoost < bot.AbandonBufferMs + 60 || sinceBoost > 3600)
             return false;
 
         var abandoned = bot.SensorAbandoned.AllVisibleAbandoned;
@@ -291,13 +295,14 @@ public class CruisingStrategy : IStrategy
             return false;
 
         var ownSprite = bot.GetAbandonedSpriteForOwnFleet();
-        const float maxDistSq = 380f * 380f;
+        const float maxDistSq = 500f * 500f;
         int seedIdx = -1;
         float bestScore = float.MaxValue;
 
         for (int i = 0; i < abandoned.Count; i++)
         {
             var a = abandoned[i];
+            if (!bot.IsPointInViewport(a.Position, margin: 40f)) continue;
             float dSq = Vector2.DistanceSquared(a.Position, myCenter);
             if (dSq > maxDistSq) continue;
             float score = a.Sprite == ownSprite ? dSq * 0.35f : dSq;
@@ -356,8 +361,11 @@ public class CruisingStrategy : IStrategy
         if (!bot.CanBoost || bot.Parameters.TravelBoostTendency <= 0.10f || bot.AimController.IsConfirmingShot)
             return false;
 
-        int minShips = bot.Parameters.SkillLevel >= 0.80f ? 6 : 8;
+        int minShips = bot.Parameters.SkillLevel >= 0.80f ? 10 : 12;
         if (myShips < minShips)
+            return false;
+
+        if (bot.LastBoostTime > 0 && (bot.GameTime - bot.LastBoostTime) < 3200)
             return false;
 
         if (bot.TacticalSteering.HasPerceivedThreats)

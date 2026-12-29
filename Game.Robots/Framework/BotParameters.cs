@@ -81,6 +81,8 @@ public class BotParameters
     public float AimInFlightDirectionWeight { get; set; } = 0.0f;
     /// <summary>Maximum per-flick angular aim jitter in radians.</summary>
     public float AimJitter { get; set; } = 0.04f;
+    /// <summary>Probability (0–1) for beginners to briefly hesitate before firing at a target.</summary>
+    public float FireHesitationChance { get; set; } = 0.0f;
     /// <summary>Maximum angular alignment error in radians allowed to pull the trigger.</summary>
     public float FiringAngleTolerance { get; set; } = 0.16f;
     /// <summary>Milliseconds before shot cooldown completes to begin pre-aiming.</summary>
@@ -169,10 +171,11 @@ public class BotParameters
         // 1. Aiming & Cursor Mechanics
         FlickAimSpeed = Math.Clamp(Lerp(0.14f, 0.97f, MathF.Pow(s, 0.95f)) * Jitter(1f, 0.04f), 0.12f, 0.985f);
         CruisingSpeed = Math.Clamp(Lerp(0.10f, 0.46f, s) * Jitter(1f, 0.06f), 0.08f, 0.52f);
-        AimJitter = Math.Clamp(Lerp(0.36f, 0.008f, MathF.Pow(s, 0.85f)) * Jitter(1f, 0.12f), 0.006f, 0.42f);
+        AimJitter = Math.Clamp(Lerp(0.42f, 0.008f, MathF.Pow(s, 0.85f)) * Jitter(1f, 0.12f), 0.006f, 0.48f);
         CursorTremorRadius = Math.Clamp(Lerp(30f, 1.0f, s) * Jitter(1f, 0.15f), 0.5f, 38f);
         PredictiveAimFactor = Math.Clamp(SmoothStep(0.08f, 0.92f, s) * Jitter(1f, 0.06f), 0f, 1f);
         AimInFlightDirectionWeight = Math.Clamp(Lerp(0.92f, 0f, SmoothStep(0.05f, 0.50f, s)) * Jitter(1f, 0.08f), 0f, 0.95f);
+        FireHesitationChance = Math.Clamp(Lerp(0.55f, 0f, SmoothStep(0.05f, 0.48f, s)) * Jitter(1f, 0.12f), 0f, 0.65f);
         FiringAngleTolerance = Math.Clamp(Lerp(0.62f, 0.075f, MathF.Pow(s, 0.85f)), 0.06f, 0.68f);
         ReactionLatencyMs = (int)Math.Clamp(Jitter(Lerp(480f, 65f, MathF.Pow(s, 0.85f)), 0.08f), 50f, 560f);
         PreAimWindowMs = (int)Math.Clamp(Lerp(95f, 55f, s), 45f, 110f);
@@ -203,8 +206,8 @@ public class BotParameters
         // 5. Off-Screen Perception & Healthy Fleet Size Targets
         OffscreenMemoryDurationMs = (long)Math.Clamp(Jitter(Lerp(400f, 4800f, SmoothStep(0.10f, 0.85f, s)), 0.12f), 250f, 6000f);
         TracksOffscreenBullets = s >= 0.35f && (s >= 0.55f || rand.NextDouble() < SmoothStep(0.35f, 0.55f, s));
-        // Keep pros farming to healthy 28–34 ship fleets (kills grow unlimited beyond target)
-        TargetFleetSize = (int)Math.Clamp(Jitter(Lerp(44f, 30f, s), 0.14f), 24f, 55f);
+        // Keep pros farming to healthy 36–42 ship fleets (kills grow unlimited beyond target)
+        TargetFleetSize = (int)Math.Clamp(Jitter(Lerp(32f, 42f, s), 0.14f), 24f, 58f);
 
         // 6. Kiting & Retreat Thresholds
         KitingSkill = SmoothStep(0.15f, 0.90f, s);
@@ -220,7 +223,7 @@ public class BotParameters
                 EngageAdvantageRatio = Jitter(1.1f, 0.08f);
                 SafeDistance = Jitter(220f, 0.08f);
                 PursuitDistance = Jitter(165f, 0.08f);
-                LeaderHuntTendency = IsLoneWolf ? 0.18f : Math.Clamp(Jitter(0.86f, 0.07f), 0.72f, 0.96f);
+                LeaderHuntTendency = IsLoneWolf ? 0.18f : Math.Clamp(Jitter(0.90f, 0.06f), 0.78f, 0.98f);
                 TargetFleetSize = Math.Max(22, TargetFleetSize - 3);
                 FlickAimSpeed = Math.Clamp(FlickAimSpeed * 1.04f, 0.12f, 0.985f);
                 break;
@@ -231,7 +234,7 @@ public class BotParameters
                 SafeDistance = Jitter(310f, 0.08f);
                 PursuitDistance = Jitter(235f, 0.08f);
                 DefensiveDashEnabled = s >= 0.24f;
-                LeaderHuntTendency = IsLoneWolf ? 0.10f : Math.Clamp(Jitter(0.48f, 0.12f), 0.32f, 0.65f);
+                LeaderHuntTendency = IsLoneWolf ? 0.10f : Math.Clamp(Jitter(0.55f, 0.10f), 0.38f, 0.72f);
                 TargetFleetSize += 8;
                 break;
 
@@ -239,7 +242,7 @@ public class BotParameters
                 EngageAdvantageRatio = Jitter(1.25f, 0.08f);
                 SafeDistance = Jitter(245f, 0.08f);
                 PursuitDistance = Jitter(185f, 0.08f);
-                LeaderHuntTendency = Math.Clamp(Jitter(0.95f, 0.04f), 0.88f, 1.0f);
+                LeaderHuntTendency = Math.Clamp(Jitter(0.97f, 0.03f), 0.92f, 1.0f);
                 break;
 
             case "swarm":
@@ -247,7 +250,7 @@ public class BotParameters
                 SafeDistance = Jitter(285f, 0.08f);
                 PursuitDistance = Jitter(215f, 0.08f);
                 TargetFleetSize = Math.Max(42, (int)Jitter(52f, 0.12f));
-                LeaderHuntTendency = IsLoneWolf ? 0.12f : Math.Clamp(Jitter(0.60f, 0.10f), 0.45f, 0.75f);
+                LeaderHuntTendency = IsLoneWolf ? 0.12f : Math.Clamp(Jitter(0.68f, 0.09f), 0.52f, 0.82f);
                 break;
 
             case "balanced":
@@ -255,7 +258,7 @@ public class BotParameters
                 EngageAdvantageRatio = Jitter(1.45f, 0.08f);
                 SafeDistance = Jitter(255f, 0.08f);
                 PursuitDistance = Jitter(195f, 0.08f);
-                LeaderHuntTendency = IsLoneWolf ? 0.15f : Math.Clamp(Jitter(0.76f, 0.08f), 0.60f, 0.90f);
+                LeaderHuntTendency = IsLoneWolf ? 0.15f : Math.Clamp(Jitter(0.82f, 0.07f), 0.68f, 0.94f);
                 break;
         }
     }

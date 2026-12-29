@@ -453,7 +453,8 @@ public sealed class TacticalSteering
         if (!bot.CanBoost || !bot.Parameters.DefensiveDashEnabled || myShips < bot.Parameters.MinimumShipsToDefensiveDash)
             return false;
 
-        long minInterval = (long)BotParameters.Lerp(2400f, 1080f, bot.Parameters.DefensiveDashSkill);
+        long minInterval = (long)BotParameters.Lerp(2400f, 1100f, bot.Parameters.DefensiveDashSkill);
+        long surroundInterval = (long)BotParameters.Lerp(3400f, 2000f, bot.Parameters.SurroundEscapeSkill);
         if (bot.GameTime - _lastDashDecisionTime < minInterval)
             return false;
 
@@ -463,14 +464,18 @@ public sealed class TacticalSteering
         bool triggerVolley = false;
         if (cruise.HasActiveBulletThreat && cruise.SoonestThreatMs <= 460f)
         {
-            int lethalThreshold = Math.Max(2, (int)MathF.Ceiling(myShips * 0.28f));
+            int lethalThreshold = myShips <= 5
+                ? Math.Max(2, (int)MathF.Ceiling(myShips * 0.45f))
+                : Math.Max(3, (int)MathF.Ceiling(myShips * 0.30f));
             triggerVolley = cruise.BestCruiseHits >= lethalThreshold
                 || (cruise.BestCruiseHits >= myShips && cruise.BestCruiseHits >= 1);
         }
 
         // Trigger B: Multi-threat surround pinch, leader dogpile, or overwhelming predator close-in.
         bool triggerSurround = false;
-        if (bot.Parameters.SurroundEscapeSkill >= 0.25f && myShips >= Math.Max(4, bot.Parameters.MinimumShipsToDefensiveDash))
+        if (bot.Parameters.SurroundEscapeSkill >= 0.25f
+            && myShips >= Math.Max(bot.IsLeader ? 5 : 6, bot.Parameters.MinimumShipsToDefensiveDash)
+            && (bot.GameTime - _lastDashDecisionTime) >= surroundInterval)
         {
             int threatCount = 0;
             int combinedEnemyShips = 0;
@@ -518,11 +523,12 @@ public sealed class TacticalSteering
 
             float leaderMult = bot.IsLeader ? 1.25f : 1.0f;
             bool surrounded = threatCount >= 2
-                && maxSpread >= 1.65f
-                && (combinedEnemyShips * leaderMult) >= myShips * 0.75f
+                && maxSpread >= 1.75f
+                && combinedEnemyShips >= 10
+                && (combinedEnemyShips * leaderMult) >= myShips * 1.20f
                 && (anyVeryClose || cruise.HasActiveBulletThreat);
 
-            bool predatorClose = largestThreatShips >= Math.Max(8, (int)(myShips * 1.85f))
+            bool predatorClose = largestThreatShips >= Math.Max(10, (int)(myShips * 1.85f))
                 && largestThreatDist < 235f
                 && cruise.HasActiveBulletThreat;
 

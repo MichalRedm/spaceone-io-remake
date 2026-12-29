@@ -15,6 +15,8 @@ public sealed class AimAndShootController
     private Vector2 _lockedAimOffset;
     private float _flickJitterAngle;
     private bool _hasFlickJitter;
+    private long _hesitateUntil;
+    private bool _rolledHesitationForShot;
 
     /// <summary>True while holding the aim vector awaiting server cooldown confirmation after firing.</summary>
     public bool IsConfirmingShot => _confirmUntil > 0;
@@ -28,6 +30,8 @@ public sealed class AimAndShootController
         _lockedAimOffset = Vector2.Zero;
         _flickJitterAngle = 0f;
         _hasFlickJitter = false;
+        _hesitateUntil = 0;
+        _rolledHesitationForShot = false;
     }
 
     /// <summary>
@@ -91,7 +95,31 @@ public sealed class AimAndShootController
         {
             _flickStartTime = 0;
             _hasFlickJitter = false;
+            _rolledHesitationForShot = false;
             return false;
+        }
+
+        // 3b. Beginner shot-cadence hesitation (zero effect for Skilled/Pro where FireHesitationChance == 0).
+        if (bot.Parameters.FireHesitationChance > 0.01f)
+        {
+            if (bot.GameTime < _hesitateUntil)
+            {
+                _flickStartTime = 0;
+                _hasFlickJitter = false;
+                return false;
+            }
+
+            if (bot.CanShoot && !_rolledHesitationForShot)
+            {
+                _rolledHesitationForShot = true;
+                if (Random.Shared.NextDouble() < bot.Parameters.FireHesitationChance)
+                {
+                    _hesitateUntil = bot.GameTime + 220L + (long)(Random.Shared.NextDouble() * 340.0);
+                    _flickStartTime = 0;
+                    _hasFlickJitter = false;
+                    return false;
+                }
+            }
         }
 
         // 4. Urgent dodge deferral: never pre-aim early into a lethal volley.
@@ -141,7 +169,7 @@ public sealed class AimAndShootController
         {
             float flightAngle = MathF.Atan2(flightDir.Y, flightDir.X);
             float diff = WrapAngle(desiredAngle - flightAngle);
-            desiredAngle = flightAngle + diff * (1f - flightWeight * 0.72f);
+            desiredAngle = flightAngle + diff * (1f - flightWeight * 0.85f);
         }
 
         float aimRadius = MathF.Max(160f, dist);
@@ -171,6 +199,7 @@ public sealed class AimAndShootController
                 _lockedAimOffset = aimPoint - bot.Position;
                 _confirmUntil = bot.GameTime + 95;
                 bot.ShootAt(aimPoint);
+                _rolledHesitationForShot = false;
                 _flickStartTime = 0;
                 _hasFlickJitter = false;
                 return true;
@@ -179,6 +208,7 @@ public sealed class AimAndShootController
             if (allowAbort && elapsed >= maxFlickWait)
             {
                 _abortUntil = bot.GameTime + 350;
+                _rolledHesitationForShot = false;
                 _flickStartTime = 0;
                 _hasFlickJitter = false;
                 return false;

@@ -10,7 +10,7 @@ using System.Numerics;
 /// </summary>
 public class EngageStrategy : IStrategy
 {
-    private const float MaxEngageOffscreenDist = 640f;
+    private const float MaxEngageOffscreenDist = 540f;
     private const float BulletActivationDist = 520f;
 
     private uint _targetFleetId = 0;
@@ -35,6 +35,9 @@ public class EngageStrategy : IStrategy
         float maxUtility = -1f;
         float hysteresis = 0.22f * bot.Parameters.EngageUtilityMultiplier;
 
+        bool farFromLeader = bot.LeaderPosition.HasValue
+            && Vector2.DistanceSquared(myCenter, bot.LeaderPosition.Value) > 1800f * 1800f;
+
         // Only engage enemies that are directly visible or recently tracked within Remake combat range.
         foreach (var enemy in bot.OffScreenTracker.TrackedEnemies)
         {
@@ -43,6 +46,15 @@ public class EngageStrategy : IStrategy
             float dist = Vector2.Distance(myCenter, enemy.EstimatedPosition);
             bool eligible = enemy.IsDirectlyVisible || (enemy.Certainty >= 0.25f && dist <= MaxEngageOffscreenDist);
             if (!eligible) continue;
+
+            // While actively hunting a distant leader, do not chase off-screen non-leader enemies.
+            if (farFromLeader
+                && !enemy.IsDirectlyVisible
+                && bot.Parameters.LeaderHuntTendency >= 0.70f
+                && (!bot.LeaderFleetID.HasValue || enemy.FleetID != bot.LeaderFleetID.Value))
+            {
+                continue;
+            }
 
             float normDist = Math.Clamp(dist / MaxEngageOffscreenDist, 0f, 1f);
             float distanceUtility = 1.0f - normDist;
@@ -145,6 +157,7 @@ public class EngageStrategy : IStrategy
 
         Vector2 leaderBiasDir = Vector2.Zero;
         float leaderBiasWeight = 0f;
+        bool extremeRetreat = false;
 
         if (target != null && dist > 1e-3f)
         {
@@ -162,7 +175,7 @@ public class EngageStrategy : IStrategy
             Vector2 tangent = new Vector2(-toEnemy.Y * _orbitSign, toEnemy.X * _orbitSign);
 
             // Smooth extreme survival retreat (1 ship vs >=3, or 2 ships vs >=10).
-            bool extremeRetreat = (myShips == 1 && target.ShipCount >= 3 && dist < 440f)
+            extremeRetreat = (myShips == 1 && target.ShipCount >= 3 && dist < 440f)
                 || (myShips <= 2 && target.ShipCount >= 10 && dist < 380f);
 
             float radial;
@@ -199,14 +212,16 @@ public class EngageStrategy : IStrategy
             if (bot.LeaderPosition.HasValue
                 && bot.LeaderFleetID.HasValue
                 && target.FleetID != bot.LeaderFleetID.Value
-                && ratio >= 0.85f
+                && ratio >= 0.80f
                 && bot.Parameters.LeaderHuntTendency > 0.50f)
             {
                 Vector2 toLeader = bot.LeaderPosition.Value - myCenter;
-                if (toLeader.LengthSquared() > 1f)
+                float toLeaderDistSq = toLeader.LengthSquared();
+                if (toLeaderDistSq > 1f)
                 {
-                    leaderBiasDir = Vector2.Normalize(toLeader);
-                    leaderBiasWeight = 0.25f * bot.Parameters.LeaderHuntTendency;
+                    leaderBiasDir = toLeader / MathF.Sqrt(toLeaderDistSq);
+                    float baseBias = toLeaderDistSq > 1800f * 1800f ? 0.38f : 0.25f;
+                    leaderBiasWeight = baseBias * bot.Parameters.LeaderHuntTendency;
                 }
             }
         }
@@ -272,6 +287,50 @@ public class EngageStrategy : IStrategy
             && cruise.MaxBulletDangerOnCurrentHeading >= 3.0f
             && bot.Parameters.SkillLevel >= 0.55f;
 
+        // Priority 5a: During extreme survival retreat, harvest visible food/abandoned orbs in the forward escape cone.
+        if (extremeRetreat
+            && !urgentDodge
+            && TryFindForwardEscapeOrb(bot, myCenter, cruise.BestDirection, 290f, out Vector2 escOrbPos, out Vector2 escOrbVel))
+        {
+            if (bot.AimController.TryAimAndShoot(
+                bot,
+                escOrbPos,
+                escOrbVel,
+                myFleet.Momentum,
+                usePredictiveLead: true,
+                extraTolerance: 0.12f,
+                allowAbort: true,
+                deferForUrgentDodge: true))
+            {
+                return;
+            }
+        }
+
+        // Priority 5b: Opportunistic mid-combat dense abandoned-cluster reclaim.
+        bool ownAbandonImmune = bot.LastBoostTime > 0 && (bot.GameTime - bot.LastBoostTime) < bot.AbandonBufferMs + 60;
+        if (!urgentDodge
+            && !ownAbandonImmune
+            && bot.Parameters.ReclaimAbandonedSkill >= 0.35f
+            && myShips < 22
+            && (target == null || dist > 190f)
+            && TryFindAbandonedCluster(bot, myCenter, 280f, out Vector2 midClusterPos, out Vector2 midClusterVel, out int midClusterCount)
+            && midClusterCount >= 3)
+        {
+            if (bot.AimController.TryAimAndShoot(
+                bot,
+                midClusterPos,
+                midClusterVel,
+                myFleet.Momentum,
+                usePredictiveLead: true,
+                extraTolerance: 0.08f,
+                allowAbort: true,
+                deferForUrgentDodge: true))
+            {
+                return;
+            }
+        }
+
+        // Priority 5c: Combat shot against primary target.
         if (target != null && dist <= MathF.Min(bot.EffectiveBulletRange * 0.95f, 580f))
         {
             bool aiming = bot.AimController.TryAimAndShoot(
@@ -288,15 +347,15 @@ public class EngageStrategy : IStrategy
                 return;
         }
 
-        // Opportunistic post-defensive-dash abandoned-ship reclaim when safe.
+        // Priority 5d: Post-defensive-dash abandoned-ship reclaim when safe.
         if (!cruise.HasActiveBulletThreat
-            && (target == null || dist > 380f)
+            && (target == null || dist > 360f)
             && bot.Parameters.ReclaimAbandonedSkill >= 0.15f
             && bot.LastBoostTime > 0
             && (bot.GameTime - bot.LastBoostTime) >= bot.AbandonBufferMs + 60
-            && (bot.GameTime - bot.LastBoostTime) <= 2600)
+            && (bot.GameTime - bot.LastBoostTime) <= 3400)
         {
-            if (TryFindAbandonedCluster(bot, myCenter, 340f, out Vector2 clusterPos, out Vector2 clusterVel))
+            if (TryFindAbandonedCluster(bot, myCenter, 460f, out Vector2 clusterPos, out Vector2 clusterVel, out _))
             {
                 if (bot.AimController.TryAimAndShoot(
                     bot,
@@ -333,15 +392,80 @@ public class EngageStrategy : IStrategy
         bot.Cursor.SetTarget(_dashTarget, speed: bot.Parameters.FlickAimSpeed);
     }
 
+    private static bool TryFindForwardEscapeOrb(
+        HumanoidBot bot,
+        Vector2 myCenter,
+        Vector2 escapeDir,
+        float maxRange,
+        out Vector2 orbPos,
+        out Vector2 orbVel)
+    {
+        orbPos = Vector2.Zero;
+        orbVel = Vector2.Zero;
+        if (!float.IsFinite(escapeDir.X) || !float.IsFinite(escapeDir.Y) || escapeDir.LengthSquared() < 1e-4f)
+            return false;
+
+        Vector2 normEscape = Vector2.Normalize(escapeDir);
+        float safeLimit = MathF.Max(100f, bot.EffectiveWorldSize - 260f);
+        float minRangeSq = 15f * 15f;
+        float maxRangeSq = maxRange * maxRange;
+
+        bool SearchList(System.Collections.Generic.IReadOnlyList<Game.Robots.Models.Ship> list, out Vector2 bestPos, out Vector2 bestVel)
+        {
+            bestPos = Vector2.Zero;
+            bestVel = Vector2.Zero;
+            float bestDistSq = float.MaxValue;
+            bool found = false;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                var item = list[i];
+                if (!float.IsFinite(item.Position.X) || !float.IsFinite(item.Position.Y))
+                    continue;
+                if (!bot.IsPointInViewport(item.Position, margin: 40f)
+                    || MathF.Abs(item.Position.X) >= safeLimit
+                    || MathF.Abs(item.Position.Y) >= safeLimit)
+                {
+                    continue;
+                }
+
+                Vector2 toOrb = item.Position - myCenter;
+                float dSq = toOrb.LengthSquared();
+                if (dSq < minRangeSq || dSq > maxRangeSq || dSq >= bestDistSq)
+                    continue;
+
+                float dot = Vector2.Dot(toOrb / MathF.Sqrt(dSq), normEscape);
+                if (dot <= 0.65f)
+                    continue;
+
+                bestDistSq = dSq;
+                bestPos = item.Position;
+                bestVel = float.IsFinite(item.Momentum.X) && float.IsFinite(item.Momentum.Y)
+                    ? item.Momentum
+                    : Vector2.Zero;
+                found = true;
+            }
+
+            return found;
+        }
+
+        if (SearchList(bot.SensorAbandoned.AllVisibleAbandoned, out orbPos, out orbVel))
+            return true;
+
+        return SearchList(bot.SensorFish.AllVisibleFish, out orbPos, out orbVel);
+    }
+
     private static bool TryFindAbandonedCluster(
         HumanoidBot bot,
         Vector2 myCenter,
         float maxRange,
         out Vector2 clusterCenter,
-        out Vector2 clusterVel)
+        out Vector2 clusterVel,
+        out int clusterCount)
     {
         clusterCenter = Vector2.Zero;
         clusterVel = Vector2.Zero;
+        clusterCount = 0;
 
         var abandoned = bot.SensorAbandoned.AllVisibleAbandoned;
         if (abandoned.Count == 0)
@@ -355,6 +479,7 @@ public class EngageStrategy : IStrategy
         for (int i = 0; i < abandoned.Count; i++)
         {
             var a = abandoned[i];
+            if (!bot.IsPointInViewport(a.Position, margin: 40f)) continue;
             float dSq = Vector2.DistanceSquared(a.Position, myCenter);
             if (dSq > maxRangeSq) continue;
             // Strongly prefer own recently dropped abandoned ships.
@@ -391,6 +516,7 @@ public class EngageStrategy : IStrategy
 
         clusterCenter = sumPos / count;
         clusterVel = sumVel / count;
+        clusterCount = count;
         return true;
     }
 }
