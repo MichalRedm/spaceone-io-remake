@@ -1,8 +1,17 @@
 {
   "default": [
-    { "id": "C5tp00l_3Is" },
-    { "id": "LPutbtJ2UVM" },
-    { "id": "uiSH-T8jRds" },
+    {
+      "id": "C5tp00l_3Is",
+      "channel": "Corrupt X"
+    },
+    {
+      "id": "LPutbtJ2UVM",
+      "channel": "GamingFelix"
+    },
+    {
+      "id": "uiSH-T8jRds",
+      "channel": "Gamer Chad"
+    },
     {
       "id": "z0GGATBFfQg",
       "channel": "antileixo",
@@ -24,7 +33,8 @@
     ],
     "ru": [
       {
-        "id": "DAWmoqPT4y8"
+        "id": "DAWmoqPT4y8",
+        "channel": "Slith"
       }
     ]
   }
