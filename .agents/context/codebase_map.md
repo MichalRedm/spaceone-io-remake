@@ -117,6 +117,9 @@ Pixi.js WebGL client application.
 | `Game.Engine/wwwroot/src/ui/controls.ts` | `Controls` | Mouse and keyboard input aggregator (thrust, boost, aim angle, fire). |
 | `Game.Engine/wwwroot/src/ui/settings.ts` | `Settings`, `DEFAULT_SETTINGS`, `sanitizeSettings` | `localStorage` (`spaceone_settings`) preferences, top-right graphics/audio bar, and live modal synchronization. |
 | `Game.Engine/wwwroot/src/ui/toast.ts` | `showConnectionErrorToast`, `dismissToast` | Toast notification manager matching original Spaceone.io error toast fidelity. |
+| `Game.Engine/wwwroot/src/data/changelog.json` | Captain's Log data | Curated reverse-chronological player-facing changelog archive (entries `<= 2018-11-12` immutable). |
+| `Game.Engine/wwwroot/src/models/changelog.ts` | `ChangelogEntry`, `formatChangelogDate` | TypeScript interface and UTC display date formatter for Captain's Log entries. |
+| `Game.Engine/wwwroot/src/ui/changelog.ts` | `initChangelog` | Renders main menu Captain's Log teaser button, semantic modal history list, and unread cookie badge. |
 | `Game.Engine/wwwroot/src/audio/audioManager.ts` | `AudioManager`, `audioManager` | Native Web Audio API engine: submix buses, DynamicsCompressor, spatial culling/panning, cooldowns, and priority voice stealing. |
 | `Game.Engine/wwwroot/src/audio/soundManifest.ts` | `SOUND_MANIFEST`, `SoundId`, `SoundPriority` | Vite glob audio manifest and per-cue mixing, concurrency, and variant configuration. |
 | `Game.Engine/wwwroot/src/audio/gameAudio.ts` | `GameAudio` | High-level gameplay audio facade translating entity snapshots, fleet events, and UI triggers into spatialized SFX. |

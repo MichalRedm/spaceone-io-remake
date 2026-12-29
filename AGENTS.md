@@ -26,6 +26,7 @@ Before writing or modifying any code, consult the [**Codebase Map & Architectura
 | **Robots & AI Behaviors** | `Game.Robots/**` | [`.agents/rules/csharp_standards.md`](.agents/rules/csharp_standards.md)<br>[`.agents/rules/robot_ai_standards.md`](.agents/rules/robot_ai_standards.md) | • Context-steering vector arithmetic<br>• Flocking & fleet avoidance heuristics<br>• Genetic algorithm controller constraints |
 | **Physics Analysis & ML Tuning** | `analysis/**` | [`.agents/rules/physics_tuning_standards.md`](.agents/rules/physics_tuning_standards.md) | • Ground-truth telemetry loss metrics<br>• Kinematic feature extraction & curve fitting<br>• Isolated dataset generation scripts |
 | **CI & Local Verification** | Monorepo root / CI scripts | [`.agents/rules/ci_standards.md`](.agents/rules/ci_standards.md) | • Multi-toolchain build checks (`dotnet`, `npm`, `python`)<br>• Clean output verification before pushing |
+| **Captain's Log & Player-Facing Changelog** | `Game.Engine/wwwroot/src/data/changelog.json` (and any player-visible PR) | [`.agents/rules/changelog_standards.md`](.agents/rules/changelog_standards.md) | • Never edit historical entries `<= 2018-11-12`<br>• Player-centric wording, no internals/bots/test worlds<br>• Lead bullet `changes[0]` ≤ 55 chars |
 | **Git, Commits, CI, PRs & Issues** | Source control operations | [`.agents/skills/git-pr-workflow/SKILL.md`](.agents/skills/git-pr-workflow/SKILL.md)<br>[`.agents/rules/git_and_pr_standards.md`](.agents/rules/git_and_pr_standards.md) | • Atomic Conventional Commits (`feat(scope): ...`)<br>• Mandatory `.tmp_pr_body.md` for PR creation<br>• Hybrid issue protocol & pre-push local CI |
 
 ---
@@ -49,6 +50,7 @@ Every task must progress sequentially through these 5 lifecycle gates:
    - Execute all local verification commands (`dotnet build Game.Engine.sln`, client format & build, and `python analysis/verify_codebase_map.py`).
 4. **Gate 4: Context Self-Maintenance**:
    - Follow [`.agents/skills/agent-maintenance/SKILL.md`](.agents/skills/agent-maintenance/SKILL.md) whenever engine mechanics, models, or roadmap items evolve.
+   - For player-facing changes, update `Game.Engine/wwwroot/src/data/changelog.json` per [`.agents/rules/changelog_standards.md`](.agents/rules/changelog_standards.md).
    - **Mandatory Invariant**: Whenever adding, moving, deleting, or substantially refactoring key classes, files, or subsystems, you MUST update [`.agents/context/codebase_map.md`](.agents/context/codebase_map.md) in the same PR.
 5. **Gate 5: Git & PR Protocol**:
    - Follow [`.agents/skills/git-pr-workflow/SKILL.md`](.agents/skills/git-pr-workflow/SKILL.md): Base branches on `origin/main` (`git checkout -b <branch> origin/main`), stage and commit with atomic Conventional Commits, audit commit ancestry (`git log origin/main..HEAD --oneline`), push and create PR via temporary `.tmp_pr_body.md`.

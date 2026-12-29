@@ -9,8 +9,9 @@ Use this skill when you finish implementing a major feature, detect a shift in t
 
 ## Maintenance Procedure
 
-1. **Update Project Context (`.agents/project_context.md`)**:
-   - Check off `[x]` finished roadmap tasks.
+1. **Update Project Context & Captain's Log**:
+   - Check off `[x]` finished roadmap tasks in `.agents/project_context.md`.
+   - For player-facing features, fixes, visual/audio changes, or physics tuning, update `Game.Engine/wwwroot/src/data/changelog.json` following `.agents/rules/changelog_standards.md`.
    - Add newly discovered or upcoming roadmap tasks `[ ]`.
    - Update the overarching objective or milestone focus if changed.
 

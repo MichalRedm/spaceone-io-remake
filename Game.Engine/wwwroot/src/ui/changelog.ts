@@ -56,22 +56,35 @@ function renderModalContent(
 ): void {
   container.textContent = "";
 
-  entries.forEach((entry, index) => {
-    const dateSpan = document.createElement("span");
-    dateSpan.textContent = formatChangelogDate(entry.date);
-    container.appendChild(dateSpan);
-    container.appendChild(document.createElement("br"));
+  entries.forEach((entry) => {
+    const section = document.createElement("section");
+    section.className = "changelog-entry";
+
+    const dateHeading = document.createElement("h3");
+    dateHeading.className = "changelog-entry__date";
+    dateHeading.textContent = formatChangelogDate(entry.date);
+
+    if (entry.version) {
+      const versionBadge = document.createElement("span");
+      versionBadge.className = "changelog-entry__version";
+      versionBadge.textContent = entry.version;
+      dateHeading.appendChild(versionBadge);
+    }
+
+    section.appendChild(dateHeading);
+
+    const list = document.createElement("ul");
+    list.className = "changelog-entry__list";
 
     entry.changes.forEach((change) => {
-      const changeSpan = document.createElement("span");
-      changeSpan.textContent = `- ${change}`;
-      container.appendChild(changeSpan);
-      container.appendChild(document.createElement("br"));
+      const item = document.createElement("li");
+      item.className = "changelog-entry__item";
+      item.textContent = change;
+      list.appendChild(item);
     });
 
-    if (index < entries.length - 1) {
-      container.appendChild(document.createElement("br"));
-    }
+    section.appendChild(list);
+    container.appendChild(section);
   });
 }
 
