@@ -120,6 +120,8 @@ Pixi.js WebGL client application.
 | `Game.Engine/wwwroot/src/data/changelog.json` | Captain's Log data | Curated reverse-chronological player-facing changelog archive (entries `<= 2018-11-12` immutable). |
 | `Game.Engine/wwwroot/src/models/changelog.ts` | `ChangelogEntry`, `formatChangelogDate` | TypeScript interface and UTC display date formatter for Captain's Log entries. |
 | `Game.Engine/wwwroot/src/ui/changelog.ts` | `initChangelog` | Renders main menu Captain's Log teaser button, semantic modal history list, and unread cookie badge. |
+| `Game.Engine/wwwroot/src/data/featuredVideos.json` | Featured videos data | Default and language-gated (`de`, `es`) YouTube video IDs for the main menu embed. |
+| `Game.Engine/wwwroot/src/ui/featuredVideo.ts` | `initFeaturedVideo` | Selects and mounts a localized featured YouTube gameplay embed inside `#player`. |
 | `Game.Engine/wwwroot/src/audio/audioManager.ts` | `AudioManager`, `audioManager` | Native Web Audio API engine: submix buses, DynamicsCompressor, spatial culling/panning, cooldowns, and priority voice stealing. |
 | `Game.Engine/wwwroot/src/audio/soundManifest.ts` | `SOUND_MANIFEST`, `SoundId`, `SoundPriority` | Vite glob audio manifest and per-cue mixing, concurrency, and variant configuration. |
 | `Game.Engine/wwwroot/src/audio/gameAudio.ts` | `GameAudio` | High-level gameplay audio facade translating entity snapshots, fleet events, and UI triggers into spatialized SFX. |

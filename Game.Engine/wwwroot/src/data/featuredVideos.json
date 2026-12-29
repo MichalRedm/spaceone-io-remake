@@ -1,0 +1,41 @@
+{
+  "default": [
+    {
+      "id": "C5tp00l_3Is",
+      "channel": "Corrupt X"
+    },
+    {
+      "id": "LPutbtJ2UVM",
+      "channel": "GamingFelix"
+    },
+    {
+      "id": "uiSH-T8jRds",
+      "channel": "Gamer Chad"
+    },
+    {
+      "id": "z0GGATBFfQg",
+      "channel": "antileixo",
+      "note": "No commentary (music only)"
+    }
+  ],
+  "localized": {
+    "de": [
+      {
+        "id": "JTHTjTC9-kw",
+        "channel": "Paluten"
+      }
+    ],
+    "es": [
+      {
+        "id": "6OYueeto_6o",
+        "channel": "iTownGamePlay"
+      }
+    ],
+    "ru": [
+      {
+        "id": "DAWmoqPT4y8",
+        "channel": "Slith"
+      }
+    ]
+  }
+}
