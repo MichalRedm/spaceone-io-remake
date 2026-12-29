@@ -1,52 +1,72 @@
 ﻿[
     {
-        "date": "2021-02-19",
+        "date": "2026-12-28",
         "changes": [
-            "Movement physics reworked"
+            "Eliminated freezes and lag in large fleet battles",
+            "Rebuilt fleet flocking for authentic swarm movement",
+            "Deeply recalibrated ship speed, turn rates, boost, split, and bullet speeds to closely match original Spaceone recordings",
+            "Smoothed ship movement during sharp turns and boosts",
+            "Matched Danger Zone border glow and thickness to the original game"
         ]
     },
     {
-        "date": "2021-01-29",
+        "date": "2026-11-26",
         "changes": [
-            "Physics improved",
-            "More original sprites added",
-            "Graphical settings"
+            "Added spatial in-game sound effects (press M to mute)",
+            "Redesigned the Settings menu with saved preferences",
+            "Modernized Team Mode HUD and aligned leaderboard and autofire styling with the original game",
+            "Added authentic newborn ship spawn shootback and eliminated spawn-joining jitter",
+            "Disabled accidental right-click context menu while playing"
         ]
     },
     {
-        "date": "2020-04-04",
+        "date": "2026-09-22",
         "changes": [
-            "More physics improvements"
+            "Overhauled star spawning and Danger Zone physics",
+            "Tuned abandoned ship drift and spin to match the original game",
+            "Added connection failure notifications and live player counts in the arena selector",
+            "Aligned kill messages, leaderboard fonts, and leader arrow colors with the original game",
+            "Smoothed spectate mode transitions"
         ]
     },
     {
-        "date": "2020-03-11",
+        "date": "2026-09-14",
         "changes": [
-            "Flocking improved",
-            "Fleet velocity and drag updated"
+            "Redesigned Capture the Flag visuals in retro-neon style",
+            "Added team-colored bases, updated tracking arrows, and unified flag status HUD badges"
         ]
     },
     {
-        "date": "2019-10-09",
+        "date": "2026-09-05",
         "changes": [
-            "Drag and flocking improvements",
-            "Ship selector bug fix"
+            "Added Select Arena menu and direct-link Private Worlds",
+            "Completed Capture the Flag mode with HUD, notifications, leaderboard, and arena records"
         ]
     },
     {
-        "date": "2019-10-06",
+        "date": "2026-09-02",
         "changes": [
-            "Spaceone Beta deployed for tests",
-            "Physics partly reconstructed",
-            "Spawnscreen mostly reconstructed",
-            "Graphics partly reconstructed"
+            "Major framerate and combat performance improvements",
+            "Improved visual fidelity: instant bullet muzzle visibility, smooth leader arrow, and calibrated explosions",
+            "Removed legacy combo-kill mechanics to match original Spaceone rules",
+            "Fixed high score tracking, ship selector color sync, and leaderboard name truncation",
+            "Simplified boost and abandoned ship effects in Low graphics mode"
+        ]
+    },
+    {
+        "date": "2026-08-27",
+        "changes": [
+            "Rebuilt original Spaceone visuals and quality tiers",
+            "Initial data-driven physics calibration (movement, boost, flocking, cooldowns, and bullet range) based on original recordings",
+            "Added 6-character shareable Arena Links and refreshed game mode arenas",
+            "Fixed death camera, spectate HUD and nicknames, AFK firing, and automatic reconnection"
         ]
     },
     {
         "date": "2019-09-03",
         "changes": [
-            "Spaceone rebuild project has officially begun",
-            "Game is basing now on daud.io engine"
+            "Spaceone rebuild project begun on the daud.io engine",
+            "Early beta prototype with initial spawn screen, original sprites, graphical settings, and experimental physics (2019–2021)"
         ]
     },
     {
