@@ -85,6 +85,8 @@ export class Connection {
   lastWorldKey?: string;
   /** Reusable FlatBuffers builder instance to prevent per-packet allocations. */
   private builder: flatbuffers.Builder;
+  /** Whether the browser document is currently unloading (refresh or navigation). */
+  private isUnloading = false;
 
   /**
    * Initializes the networking connection manager and starts background ping and bandwidth intervals.
@@ -116,6 +118,23 @@ export class Connection {
     this.bandwidthThrottle = Settings.bandwidth;
 
     if (!isReplayMode()) {
+      const markUnloading = (): void => {
+        self.isUnloading = true;
+        if (self.reconnectTimeout) {
+          clearTimeout(self.reconnectTimeout);
+          self.reconnectTimeout = null;
+        }
+        dismissToast();
+      };
+
+      window.addEventListener("beforeunload", markUnloading);
+      window.addEventListener("pagehide", markUnloading);
+      window.addEventListener("pageshow", (event: PageTransitionEvent) => {
+        if (event.persisted) {
+          self.isUnloading = false;
+        }
+      });
+
       setInterval(() => {
         if (self.connected) {
           self.sendPing();
@@ -158,6 +177,8 @@ export class Connection {
       this.reconnectTimeout = null;
     }
 
+    this.isUnloading = false;
+
     if (worldKey !== undefined) {
       this.lastWorldKey = worldKey;
     }
@@ -194,6 +215,7 @@ export class Connection {
     if (worldKey) url += `world=${encodeURIComponent(worldKey)}&`;
 
     if (this.socket) {
+      this.socket.onerror = () => {};
       this.socket.onclose = () => {};
       this.socket.close();
     }
@@ -212,7 +234,11 @@ export class Connection {
     };
 
     this.socket.onerror = () => {
-      if (self.connectionStatusReporting) {
+      if (
+        !self.isUnloading &&
+        !self.disconnecting &&
+        self.connectionStatusReporting
+      ) {
         document.body.classList.add("connectionerror");
         showConnectionErrorToast();
       }
@@ -455,8 +481,8 @@ export class Connection {
     this.connected = false;
     this.onDisconnected();
 
-    if (!this.disconnecting) {
-      if (this.connectionStatusReporting) {
+    if (!this.disconnecting && !this.isUnloading) {
+      if (this.connectionStatusReporting && event.code !== 1001) {
         document.body.classList.add("connectionerror");
         showConnectionErrorToast();
       }
