@@ -2,6 +2,7 @@ namespace Game.Engine.Core;
 
 using Game.API.Common;
 using Game.API.Common.Models;
+using Game.Engine.Core.Weapons;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
@@ -212,16 +213,7 @@ public sealed class PrivateWorldManager : BackgroundService
         int humanCount = CountActiveHumans(world);
         if (humanCount > 0)
         {
-            if (world.PrivateMetadata.TryBeginCollapse(DateTimeOffset.UtcNow, 3))
-            {
-                _logger.LogInformation("Owner initiated 3s collapse for private world '{WorldKey}' (ArenaID: {ArenaID})", world.WorldKey, world.ArenaID);
-                BroadcastArenaClosing(world, "collapsing", 3);
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(3000);
-                    Worlds.Destroy(world);
-                });
-            }
+            BeginCollapseSequence(world, "Owner initiated collapse");
             return (true, HttpStatusCode.OK, null);
         }
 
@@ -279,17 +271,9 @@ public sealed class PrivateWorldManager : BackgroundService
             if (humanCount > 0)
             {
                 int effectiveRemaining = meta.GetEffectiveRemainingSeconds(nowUtc);
-                if (effectiveRemaining <= 3)
+                if (effectiveRemaining <= 4)
                 {
-                    if (meta.TryBeginCollapse(nowUtc, 3))
-                    {
-                        BroadcastArenaClosing(world, "collapsing", 3);
-                        _ = Task.Run(async () =>
-                        {
-                            await Task.Delay(3000);
-                            Worlds.Destroy(world);
-                        });
-                    }
+                    BeginCollapseSequence(world, "Timer expired");
                     continue;
                 }
                 if (effectiveRemaining <= 60 && meta.TryMarkWarningSent())
@@ -313,6 +297,56 @@ public sealed class PrivateWorldManager : BackgroundService
                 "Expiring private world '{WorldKey}' (ArenaID: {ArenaID}, Empty: {IsEmpty})",
                 world.WorldKey, world.ArenaID, world.PrivateMetadata.IsEmpty);
             Worlds.Destroy(world);
+        }
+    }
+
+    private void BeginCollapseSequence(World world, string reason)
+    {
+        if (world.PrivateMetadata == null || !world.PrivateMetadata.TryBeginCollapse(DateTimeOffset.UtcNow, 4))
+            return;
+
+        _logger.LogInformation(
+            "Starting collapse sequence for private world '{WorldKey}' (ArenaID: {ArenaID}, Reason: {Reason})",
+            world.WorldKey, world.ArenaID, reason);
+
+        BroadcastArenaClosing(world, "collapsing", 4);
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2500);
+            DetonateWorldEntities(world);
+            await Task.Delay(1100);
+            Worlds.Destroy(world);
+        });
+    }
+
+    private void DetonateWorldEntities(World world)
+    {
+        try
+        {
+            lock (world.Bodies)
+            {
+                int initialCount = world.Bodies.Count;
+                for (int i = 0; i < initialCount; i++)
+                {
+                    if (world.Bodies[i] is not ActorBody actor || actor.PendingDestruction)
+                        continue;
+
+                    if (actor is Ship ship)
+                    {
+                        Boom.FromShip(ship);
+                        ship.PendingDestruction = true;
+                    }
+                    else if (actor is Food || actor is ShipWeaponBullet)
+                    {
+                        actor.PendingDestruction = true;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Non-critical error detonating entities for private world '{WorldKey}'.", world.WorldKey);
         }
     }
 

@@ -82,11 +82,18 @@ initPrivateWorld({
       currentWorld.isPrivate &&
       currentWorld.arenaID?.toLowerCase() === arenaId.toLowerCase()
     ) {
-      // Server initiates a 3s "Universe Collapsing" sequence when players are connected;
-      // refresh the selector list so the closed card updates once torn down.
+      // Server initiates a ~3.6s "Universe Collapsing" sequence when players are connected;
+      // safety fallback refreshes only if still connected to this same private arena.
+      const targetWorldKey = currentWorld.world;
       setTimeout(() => {
-        LobbyCallbacks.joinWorld?.(currentWorld ? currentWorld.world : "default");
-      }, 3200);
+        if (
+          currentWorld &&
+          currentWorld.isPrivate &&
+          currentWorld.arenaID?.toLowerCase() === arenaId.toLowerCase()
+        ) {
+          LobbyCallbacks.joinWorld?.(targetWorldKey);
+        }
+      }, 4200);
     } else {
       LobbyCallbacks.joinWorld?.("default");
     }
@@ -214,17 +221,32 @@ let isArenaCollapseDangerShown = false;
 function resetArenaClosingUi(): void {
   isArenaClosing = false;
   isArenaCollapseDangerShown = false;
+  lastDangerZoneState = null;
+  document.body.classList.remove("arena-collapsing");
   background.resetClosingFade();
   if (arenaClosingBanner) {
     arenaClosingBanner.hidden = true;
     arenaClosingBanner.textContent = "";
     arenaClosingBanner.classList.remove("arena-closing-banner--danger");
   }
+  if (dangerZoneWarning) {
+    dangerZoneWarning.classList.remove("danger-zone-warning--visible");
+  }
 }
 
 const connection = new Connection();
 connection.onPrivateWorldClosed = (reason: string) => {
   resetArenaClosingUi();
+  clearDeathUiTimeout();
+  lastAliveState = false;
+  isSpectating = false;
+  isSpawning = false;
+  pendingSpawn = false;
+  document.body.classList.remove("alive", "spectating");
+  document.body.classList.add("dead");
+  fadeIn(".visibility", 800);
+  animateOpacity("#overlay", 0.8, 800);
+  hide(".visibility3");
   handlePrivateWorldClosed(reason);
 };
 connection.onArenaClosing = (phase: string, secondsLeft: number) => {
@@ -232,10 +254,13 @@ connection.onArenaClosing = (phase: string, secondsLeft: number) => {
   if (arenaClosingBanner) {
     arenaClosingBanner.hidden = false;
     if (phase === "collapsing") {
-      if (!isArenaCollapseDangerShown) {
-        arenaClosingBanner.textContent = "ARENA CLOSING SOON";
-        arenaClosingBanner.classList.remove("arena-closing-banner--danger");
+      isArenaCollapseDangerShown = true;
+      arenaClosingBanner.textContent = "DANGER! UNIVERSE COLLAPSING!";
+      arenaClosingBanner.classList.add("arena-closing-banner--danger");
+      if (dangerZoneWarning) {
+        dangerZoneWarning.classList.add("danger-zone-warning--visible");
       }
+      document.body.classList.add("arena-collapsing");
       background.setClosingFade(true);
     } else {
       const secs = Math.max(1, Math.floor(secondsLeft));
@@ -467,6 +492,7 @@ connection.onDisconnected = () => {
     document.body.classList.remove("spectating");
     document.body.classList.add("dead");
     fadeIn(".visibility", 1500);
+    animateOpacity("#overlay", 0.8, 1000);
     hide(".visibility3");
   }
   GameAudio.setState(false, false, 0, worldSize);
@@ -1112,17 +1138,7 @@ app.ticker.add(() => {
   background.updateFocus(position);
   background.draw();
   if (isArenaClosing) {
-    const fadedOut = background.updateClosingFade(1.0);
-    if (fadedOut && !isArenaCollapseDangerShown) {
-      isArenaCollapseDangerShown = true;
-      if (arenaClosingBanner) {
-        arenaClosingBanner.textContent = "DANGER! UNIVERSE COLLAPSING!";
-        arenaClosingBanner.classList.add("arena-closing-banner--danger");
-      }
-      if (dangerZoneWarning) {
-        dangerZoneWarning.classList.add("danger-zone-warning--visible");
-      }
-    }
+    background.updateClosingFade(app.ticker.deltaTime);
   }
   minimap.checkDisplay();
   leaderboard.renderLeaderArrow(position, cache, interpolator, gameTime);

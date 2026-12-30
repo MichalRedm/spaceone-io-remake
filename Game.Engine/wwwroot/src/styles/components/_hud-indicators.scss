@@ -151,6 +151,10 @@ body.loading .tracking-arrow {
   }
 }
 
+body.arena-collapsing #game-canvas {
+  background-color: $color-bg-dark;
+}
+
 .fullscreen-clock,
 #clock {
   display: none;

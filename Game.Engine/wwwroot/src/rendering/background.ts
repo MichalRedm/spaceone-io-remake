@@ -65,14 +65,14 @@ export class Background extends RenderedObject {
   }
 
   /**
-   * Advances the starfield fadeout (`0.015` per 60 FPS frame, matching original `GameRendering.cpp`).
+   * Advances the starfield fadeout (`0.008` per 60 FPS frame, ~2.1s to pure black).
    *
    * @returns True once the starfield has faded completely to black (`alpha <= 0`).
    */
   updateClosingFade(deltaFrames = 1.0): boolean {
     if (!this.isClosingFading) return false;
     if (this.closingAlpha > 0) {
-      this.closingAlpha = Math.max(0, this.closingAlpha - 0.015 * deltaFrames);
+      this.closingAlpha = Math.max(0, this.closingAlpha - 0.008 * deltaFrames);
       if (this.backgroundSprites) {
         for (let i = 0; i < this.backgroundSprites.length; i++) {
           const sprite = this.backgroundSprites[i];
