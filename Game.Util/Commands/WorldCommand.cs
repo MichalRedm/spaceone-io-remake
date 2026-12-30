@@ -6,7 +6,7 @@ namespace Game.Util.Commands
     using System;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Net;
+    using System.Net.Http;
     using System.Numerics;
     using System.Threading.Tasks;
     using TiledSharp;
@@ -63,6 +63,8 @@ namespace Game.Util.Commands
         [Command("hook")]
         class Hook : CommandBase
         {
+            private static readonly HttpClient _httpClient = new();
+
             [Argument(0)]
             public string World { get; set; }
 
@@ -78,8 +80,7 @@ namespace Game.Util.Commands
             protected async override Task ExecuteAsync()
             {
                 if (Url != null)
-                    using (WebClient cln = new WebClient())
-                        HookJSON = await cln.DownloadStringTaskAsync(Url);
+                    HookJSON = await _httpClient.GetStringAsync(Url);
 
                 var hook = JsonConvert.DeserializeObject(HookJSON ?? System.IO.File.ReadAllText(File));
                 hook = await API.World.PostHookAsync(hook, World);
