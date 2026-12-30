@@ -19,6 +19,8 @@ namespace Game.Engine.Core.SystemActors
                     : World.AdvertisedPlayerCount - hook.WorldMinPlayersToResize + 1;
 
                 int newSize = hook.WorldSizeBasic + resizeCount * hook.WorldSizeDeltaPerPlayer;
+                if (hook.WorldSizeMax > 0)
+                    newSize = Math.Min(newSize, hook.WorldSizeMax);
                 if (hook.WorldSize < newSize)
                     hook.WorldSize = hook.WorldSize + hook.WorldResizeSpeed;
                 else if (hook.WorldSize > newSize && hook.WorldSize - newSize > hook.WorldResizeSpeed)

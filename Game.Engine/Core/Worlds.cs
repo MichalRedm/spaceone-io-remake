@@ -2,12 +2,13 @@ namespace Game.Engine.Core
 {
     using Game.API.Common.Models;
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Linq;
 
     public static class Worlds
     {
-        public static readonly Dictionary<string, World> AllWorlds = new Dictionary<string, World>();
+        public static readonly ConcurrentDictionary<string, World> AllWorlds = new ConcurrentDictionary<string, World>();
         private static GameConfiguration GameConfiguration;
 
         private static World Default;
@@ -38,10 +39,13 @@ namespace Game.Engine.Core
 
         public static void Destroy(World world)
         {
+            if (world == null)
+                return;
+
             try
             {
-                if (AllWorlds.ContainsKey(world.WorldKey))
-                    AllWorlds.Remove(world.WorldKey);
+                if (!string.IsNullOrEmpty(world.WorldKey))
+                    AllWorlds.TryRemove(world.WorldKey, out _);
             }
             catch (Exception) { }
             try
@@ -54,14 +58,16 @@ namespace Game.Engine.Core
         public static void AddWorld(World world)
         {
             EnsureUniqueArenaID(world);
-            AllWorlds.Add(world.WorldKey, world);
+            if (!AllWorlds.TryAdd(world.WorldKey, world))
+                throw new InvalidOperationException($"A world with key '{world.WorldKey}' already exists.");
         }
 
         public static void AddWorld(string worldKey, World world)
         {
             world.WorldKey = worldKey;
             EnsureUniqueArenaID(world);
-            AllWorlds.Add(world.WorldKey, world);
+            if (!AllWorlds.TryAdd(world.WorldKey, world))
+                throw new InvalidOperationException($"A world with key '{world.WorldKey}' already exists.");
         }
 
         private static void EnsureUniqueArenaID(World world)

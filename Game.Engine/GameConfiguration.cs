@@ -29,5 +29,11 @@ namespace Game.Engine
         public string PublicURL { get; set; }
 
         public string DuelBotURL { get; set; } = "https://daud-discord.glitch.me/";
+
+        public int MaxPrivateWorlds { get; set; } = 20;
+        public int MaxPrivateWorldsPerIp { get; set; } = 2;
+        public int PrivateWorldCreateCooldownSeconds { get; set; } = 15;
+        public int PrivateWorldIdleTimeoutSeconds { get; set; } = 600;
+        public int PrivateWorldMaxDurationMinutes { get; set; } = 240;
     }
 }

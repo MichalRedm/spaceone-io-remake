@@ -59,6 +59,10 @@ namespace Game.Engine
                 .AddSingleton<DiscordBot>();
 
 
+            services
+                .AddSingleton<PrivateWorldManager>()
+                .AddHostedService(sp => sp.GetRequiredService<PrivateWorldManager>());
+
             services.AddSingleton(new RegistryClient(new Uri(config.RegistryUri)));
             if (config.RegistryEnabled)
                 services.AddSingleton<RegistryHandling>();
