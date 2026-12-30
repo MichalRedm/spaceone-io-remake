@@ -83,6 +83,7 @@ namespace Game.Engine.Core
 
         // most recent leaderboard available
         public Leaderboard Leaderboard = null;
+        public volatile SerializedLeaderboard LeaderboardSnapshot = null;
         public bool ArenaRecordHasReset { get; set; } = false;
         public long ArenaRecordResetTime { get; set; } = 0;
 

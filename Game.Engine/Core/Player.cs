@@ -81,6 +81,9 @@ namespace Game.Engine.Core
 
         public int UnknownSquadronNumber { get; set; } = 0;
 
+        private readonly object _controlLock = new object();
+        private Vector2 _pendingAimPosition;
+        private string _pendingCustomData;
         private bool CummulativeBoostRequested = false;
         private bool CummulativeShootRequested = false;
 
@@ -92,15 +95,28 @@ namespace Game.Engine.Core
             PlayerID = Guid.NewGuid().ToString().Replace("-", "");
         }
 
+        public void SetControl(Vector2 position, bool boostRequested, bool shootRequested, string customData)
+        {
+            lock (_controlLock)
+            {
+                if (boostRequested)
+                    CummulativeBoostRequested = true;
+                if (shootRequested)
+                    CummulativeShootRequested = true;
+
+                _pendingAimPosition = position;
+                _pendingCustomData = customData;
+                this.IsControlNew = true;
+            }
+        }
+
         public void SetControl(ControlInput input)
         {
-            if (input.BoostRequested)
-                CummulativeBoostRequested = true;
-            if (input.ShootRequested)
-                CummulativeShootRequested = true;
+            if (input == null)
+                return;
 
             this.ControlInput = input;
-            this.IsControlNew = true;
+            SetControl(input.Position, input.BoostRequested, input.ShootRequested, input.CustomData);
         }
 
         public virtual void CreateDestroy()
@@ -229,23 +245,38 @@ namespace Game.Engine.Core
                 this.PendingDestruction = true;
 
 
-            if (this.IsControlNew)
+            bool hasNewControl = false;
+            Vector2 aimPos = Vector2.Zero;
+            bool boostReq = false;
+            bool shootReq = false;
+            string customData = null;
+
+            lock (_controlLock)
             {
-                if (float.IsNaN(ControlInput.Position.X) || float.IsNaN(ControlInput.Position.Y) || float.IsInfinity(ControlInput.Position.X) || float.IsInfinity(ControlInput.Position.Y))
-                    ControlInput.Position = Vector2.Zero;
+                if (this.IsControlNew)
+                {
+                    hasNewControl = true;
+                    aimPos = _pendingAimPosition;
+                    boostReq = CummulativeBoostRequested;
+                    shootReq = CummulativeShootRequested;
+                    customData = _pendingCustomData;
 
-                Fleet.AimTarget = ControlInput.Position;
-
-                Fleet.BoostRequested = CummulativeBoostRequested;
-                Fleet.ShootRequested = CummulativeShootRequested;
-
-                CummulativeBoostRequested = false;
-                CummulativeShootRequested = false;
-
-                Fleet.CustomData = ControlInput.CustomData;
+                    CummulativeBoostRequested = false;
+                    CummulativeShootRequested = false;
+                    this.IsControlNew = false;
+                }
             }
 
-            this.IsControlNew = false;
+            if (hasNewControl)
+            {
+                if (float.IsNaN(aimPos.X) || float.IsNaN(aimPos.Y) || float.IsInfinity(aimPos.X) || float.IsInfinity(aimPos.Y))
+                    aimPos = Vector2.Zero;
+
+                Fleet.AimTarget = aimPos;
+                Fleet.BoostRequested = boostReq;
+                Fleet.ShootRequested = shootReq;
+                Fleet.CustomData = customData;
+            }
 
             if (IsInvulnerable)
             {
@@ -283,8 +314,11 @@ namespace Game.Engine.Core
                 name = $"Unknown Fleet #{UnknownSquadronNumber}";
             }
 
-            CummulativeBoostRequested = false;
-            CummulativeShootRequested = false;
+            lock (_controlLock)
+            {
+                CummulativeBoostRequested = false;
+                CummulativeShootRequested = false;
+            }
 
             Name = name;
 

@@ -15,6 +15,13 @@ namespace Game.Engine.Networking
         private readonly List<BucketGroup> _groupsByErrorList = new List<BucketGroup>();
         private readonly List<BucketBody> _staleBodiesList = new List<BucketBody>();
         private readonly List<BucketGroup> _staleGroupsList = new List<BucketGroup>();
+        private readonly List<uint> _staleBodyIds = new List<uint>();
+        private readonly List<uint> _staleGroupIds = new List<uint>();
+
+        private const int MaxBodyPoolSize = 512;
+        private const int MaxGroupPoolSize = 256;
+        private readonly Stack<BucketBody> _bodyBucketPool = new Stack<BucketBody>(128);
+        private readonly Stack<BucketGroup> _groupBucketPool = new Stack<BucketGroup>(64);
 
         public void Update(IEnumerable<Body> bodies, uint time)
         {
@@ -47,6 +54,26 @@ namespace Game.Engine.Networking
                 bucket.CalculateError();
         }
 
+        private BucketBody RentBodyBucket(Body body)
+        {
+            BucketBody bucket = _bodyBucketPool.Count > 0 ? _bodyBucketPool.Pop() : new BucketBody();
+            bucket.BodyUpdated = body;
+            bucket.HasClient = false;
+            bucket.Stale = false;
+            bucket.Error = 0f;
+            return bucket;
+        }
+
+        private BucketGroup RentGroupBucket(Group group)
+        {
+            BucketGroup bucket = _groupBucketPool.Count > 0 ? _groupBucketPool.Pop() : new BucketGroup();
+            bucket.GroupUpdated = group;
+            bucket.HasClient = false;
+            bucket.Stale = false;
+            bucket.Error = 0f;
+            return bucket;
+        }
+
         private void MarkBodiesVisible(IReadOnlyList<Body> bodies)
         {
             for (int i = 0; i < bodies.Count; i++)
@@ -59,11 +86,7 @@ namespace Game.Engine.Networking
                 }
                 else
                 {
-                    Bodies.Add(obj.ID, new BucketBody
-                    {
-                        BodyUpdated = obj,
-                        Stale = false
-                    });
+                    Bodies.Add(obj.ID, RentBodyBucket(obj));
                 }
 
                 if (obj.Group != null)
@@ -71,14 +94,11 @@ namespace Game.Engine.Networking
                     if (Groups.TryGetValue(obj.Group.ID, out var groupBucket))
                     {
                         groupBucket.Stale = false;
+                        groupBucket.GroupUpdated = obj.Group;
                     }
                     else
                     {
-                        Groups.Add(obj.Group.ID, new BucketGroup
-                        {
-                            GroupUpdated = obj.Group,
-                            Stale = false
-                        });
+                        Groups.Add(obj.Group.ID, RentGroupBucket(obj.Group));
                     }
                 }
             }
@@ -152,11 +172,7 @@ namespace Game.Engine.Networking
                 }
                 else
                 {
-                    Bodies.Add(obj.ID, new BucketBody
-                    {
-                        BodyUpdated = obj,
-                        Stale = false
-                    });
+                    Bodies.Add(obj.ID, RentBodyBucket(obj));
                 }
 
                 if (obj.Group != null)
@@ -164,14 +180,11 @@ namespace Game.Engine.Networking
                     if (Groups.TryGetValue(obj.Group.ID, out var groupBucket))
                     {
                         groupBucket.Stale = false;
+                        groupBucket.GroupUpdated = obj.Group;
                     }
                     else
                     {
-                        Groups.Add(obj.Group.ID, new BucketGroup
-                        {
-                            GroupUpdated = obj.Group,
-                            Stale = false
-                        });
+                        Groups.Add(obj.Group.ID, RentGroupBucket(obj.Group));
                     }
                 }
             }
@@ -207,17 +220,73 @@ namespace Game.Engine.Networking
             return _staleGroupsList;
         }
 
+        public List<uint> CollectStaleBodyIds()
+        {
+            _staleBodiesList.Clear();
+            _staleBodyIds.Clear();
+            foreach (var b in Bodies.Values)
+            {
+                if (b.Stale)
+                    _staleBodiesList.Add(b);
+            }
+
+            for (int i = 0; i < _staleBodiesList.Count; i++)
+            {
+                var bucket = _staleBodiesList[i];
+                uint id = bucket.BodyUpdated.ID;
+                _staleBodyIds.Add(id);
+                Bodies.Remove(id);
+                bucket.BodyUpdated = null;
+                bucket.HasClient = false;
+                bucket.Stale = false;
+                bucket.Error = 0f;
+                if (_bodyBucketPool.Count < MaxBodyPoolSize)
+                    _bodyBucketPool.Push(bucket);
+            }
+
+            return _staleBodyIds;
+        }
+
+        public List<uint> CollectStaleGroupIds()
+        {
+            _staleGroupsList.Clear();
+            _staleGroupIds.Clear();
+            foreach (var g in Groups.Values)
+            {
+                if (g.Stale)
+                    _staleGroupsList.Add(g);
+            }
+
+            for (int i = 0; i < _staleGroupsList.Count; i++)
+            {
+                var bucket = _staleGroupsList[i];
+                uint id = bucket.GroupUpdated.ID;
+                _staleGroupIds.Add(id);
+                Groups.Remove(id);
+                bucket.GroupUpdated = null;
+                bucket.HasClient = false;
+                bucket.Stale = false;
+                bucket.Error = 0f;
+                if (_groupBucketPool.Count < MaxGroupPoolSize)
+                    _groupBucketPool.Push(bucket);
+            }
+
+            return _staleGroupIds;
+        }
+
         public class BucketGroup
         {
             public Group GroupUpdated { get; set; }
             public Group GroupClient { get; set; }
+            public bool HasClient { get; set; }
 
             public bool Stale { get; set; }
             public float Error { get; set; }
 
             public void CalculateError()
             {
-                if (GroupClient == null
+                if (!HasClient
+                    || GroupClient == null
                     || GroupClient.CustomData != GroupUpdated.CustomData
                     || GroupClient.Color != GroupUpdated.Color
                     || GroupClient.GroupType != GroupUpdated.GroupType
@@ -234,6 +303,7 @@ namespace Game.Engine.Networking
         {
             public Body BodyUpdated { get; set; }
             public Body BodyClient { get; set; }
+            public bool HasClient { get; set; }
 
             public float Error { get; set; }
             public bool Stale { get; set; }
@@ -248,7 +318,7 @@ namespace Game.Engine.Networking
 
             public void Project(uint time)
             {
-                if (BodyClient != null)
+                if (HasClient && BodyClient != null)
                 {
                     if (BodyClient.DefinitionTime == BodyUpdated.DefinitionTime)
                         Error = 0;

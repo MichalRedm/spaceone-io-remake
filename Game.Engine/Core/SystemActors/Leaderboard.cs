@@ -1,13 +1,18 @@
 namespace Game.Engine.Core.SystemActors
 {
     using Game.API.Common;
+    using Game.Engine.Networking;
+    using Game.Engine.Networking.FlatBuffers;
+    using Google.FlatBuffers;
     using System;
     using System.Collections.Generic;
-    using System.Linq;
     using System.Numerics;
 
     public class LeaderboardActor : SystemActorBase
     {
+        private readonly FlatBufferBuilder _lbBuilder = new FlatBufferBuilder(8192);
+        private readonly List<Offset<NetLeaderboardEntry>> _entryOffsets = new List<Offset<NetLeaderboardEntry>>(128);
+
         protected override void CycleThink()
         {
             CycleMS = World.Hook.LeaderboardRefresh;
@@ -22,6 +27,7 @@ namespace Game.Engine.Core.SystemActors
 
             UpdateArenaRecord(leaderboard);
             World.Leaderboard = leaderboard;
+            World.LeaderboardSnapshot = SerializedLeaderboard.Serialize(leaderboard, _lbBuilder, _entryOffsets);
         }
 
         private void UpdateArenaRecord(Leaderboard leaderboard)
@@ -34,7 +40,7 @@ namespace Game.Engine.Core.SystemActors
 
             // Find the highest-scoring live player across any game mode (excluding team synthetic entries)
             var players = Player.GetWorldPlayers(World);
-            Leaderboard.Entry topLivePlayer = null;
+            Player topPlayer = null;
             int maxPlayerScore = -1;
 
             for (int i = 0; i < players.Count; i++)
@@ -43,21 +49,21 @@ namespace Game.Engine.Core.SystemActors
                 if (p != null && p.IsAlive && p.Score > maxPlayerScore)
                 {
                     maxPlayerScore = p.Score;
-                    topLivePlayer = new Leaderboard.Entry
-                    {
-                        FleetID = p.Fleet?.ID ?? 0,
-                        Name = p.Name,
-                        Score = p.Score,
-                        Color = p.Color,
-                        Position = p.Fleet?.FleetCenter ?? Vector2.Zero,
-                        Token = p.Token
-                    };
+                    topPlayer = p;
                 }
             }
 
-            if (topLivePlayer != null && topLivePlayer.Score > leaderboard.ArenaRecord.Score)
+            if (topPlayer != null && topPlayer.Score > leaderboard.ArenaRecord.Score)
             {
-                leaderboard.ArenaRecord = topLivePlayer;
+                leaderboard.ArenaRecord = new Leaderboard.Entry
+                {
+                    FleetID = topPlayer.Fleet?.ID ?? 0,
+                    Name = topPlayer.Name,
+                    Score = topPlayer.Score,
+                    Color = topPlayer.Color,
+                    Position = topPlayer.Fleet?.FleetCenter ?? Vector2.Zero,
+                    Token = topPlayer.Token
+                };
                 World.ArenaRecordResetTime = World.Time + 86400000;
                 World.ArenaRecordHasReset = false;
             }
