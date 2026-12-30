@@ -121,15 +121,15 @@ namespace Game.Util.Commands
                 var spawnLocation =
                     map.ObjectGroups.SelectMany(g => g.Objects)
                         .Where(o => o.Type == "SpawnPoint")
-                        .Select(p => new Vector2((float)p.X, (float)p.Y))
+                        .Select(p => (Vector2?)new Vector2((float)p.X, (float)p.Y))
                         .FirstOrDefault();
 
                 var mapOffset = new Vector2(-(map.Width * Size) / 2, -(map.Height * Size) / 2);
 
-                if (spawnLocation != null)
+                if (spawnLocation.HasValue)
                     await API.World.PostHookAsync(new
                     {
-                        SpawnLocation = spawnLocation / map.TileWidth * Size + mapOffset
+                        SpawnLocation = spawnLocation.Value / map.TileWidth * Size + mapOffset
                     }, WorldKey);
 
                 if (groundLayer != null)
