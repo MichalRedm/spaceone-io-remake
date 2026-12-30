@@ -453,14 +453,27 @@ export class TextureLoader {
         ? EmitterAnimType.Bullet
         : EmitterAnimType.Other;
 
+    const ownerBody = owner.body;
+    const ownerPosSource =
+      ownerBody?.Position ??
+      ownerBody?.OriginalPosition ??
+      (owner.lastPosition.x !== 0 || owner.lastPosition.y !== 0
+        ? owner.lastPosition
+        : null);
+    const ownerX = ownerPosSource?.x ?? 0;
+    const ownerY = ownerPosSource?.y ?? 0;
+
     if (emitterLayer) {
       if (emitterLayer.parent !== targetParent) {
         emitterLayer.parent = targetParent;
       }
       emitterLayer.renderedObject = owner;
       emitterLayer.emitterAnimType = animType;
+      emitterLayer.rotate(0);
+      emitterLayer.updateSpawnPos(0, 0);
+      emitterLayer.updateOwnerPos(ownerX, ownerY);
       (emitterLayer as unknown as { _spawnTimer?: number })._spawnTimer = 0;
-      emitterLayer.emit = true;
+      emitterLayer.emit = false;
       emitterLayer.resetPositionTracking();
       return emitterLayer;
     }
@@ -478,7 +491,9 @@ export class TextureLoader {
     created.emitterAnimType = animType;
     created._poolKey = poolKey;
     created.init(particleTextures, cfgObj);
-    created.emit = true;
+    created.updateOwnerPos(ownerX, ownerY);
+    created.emit = false;
+    created.resetPositionTracking();
 
     return created;
   }
@@ -491,6 +506,9 @@ export class TextureLoader {
     ext.cleanup();
     ext.emit = false;
     ext.renderedObject = null;
+    ext.rotate(0);
+    ext.updateOwnerPos(0, 0);
+    ext.resetPositionTracking();
 
     const poolKey = ext._poolKey;
     if (!poolKey) {

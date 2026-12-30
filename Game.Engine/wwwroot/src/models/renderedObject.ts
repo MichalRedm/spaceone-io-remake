@@ -421,6 +421,14 @@ export class RenderedObject {
           zIndex,
           layers,
         );
+        if (this._isCulled && this.emitterLayers) {
+          for (let i = 0; i < this.emitterLayers.length; i++) {
+            const emitter = this.emitterLayers[i];
+            if (emitter && emitter.emit) {
+              emitter.emit = false;
+            }
+          }
+        }
       } else {
         this.emitterLayers = false;
       }
@@ -484,15 +492,15 @@ export class RenderedObject {
               }
             }
           }
-          if (this.emitterLayers && this.emitterLayers.length) {
-            for (let i = 0; i < this.emitterLayers.length; i++) {
-              const emitter = this.emitterLayers[i];
-              if (emitter && emitter.emit) {
-                emitter.emit = false;
-              }
+          this._isCulled = true;
+        }
+        if (this.emitterLayers && this.emitterLayers.length) {
+          for (let i = 0; i < this.emitterLayers.length; i++) {
+            const emitter = this.emitterLayers[i];
+            if (emitter && emitter.emit) {
+              emitter.emit = false;
             }
           }
-          this._isCulled = true;
         }
       } else {
         if (this._isCulled) {
@@ -501,6 +509,14 @@ export class RenderedObject {
               const layer = this.spriteLayers[i];
               if (layer && !layer.visible) {
                 layer.visible = true;
+              }
+            }
+          }
+          if (this.emitterLayers && this.emitterLayers.length) {
+            for (let i = 0; i < this.emitterLayers.length; i++) {
+              const emitter = this.emitterLayers[i];
+              if (emitter) {
+                emitter.resetPositionTracking();
               }
             }
           }
