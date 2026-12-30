@@ -1142,6 +1142,7 @@ app.ticker.add(() => {
   }
   minimap.checkDisplay();
   leaderboard.renderLeaderArrow(position, cache, interpolator, gameTime);
+  cooldown.update(performance.now());
 
   if (lastPosition) {
     lastPosition.x = position.x;
