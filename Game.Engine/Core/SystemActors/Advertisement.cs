@@ -1,17 +1,20 @@
 namespace Game.Engine.Core.SystemActors
 {
-    using System.Linq;
-
     public class Advertisement : SystemActorBase
     {
         private uint EmptySince = 0;
 
         protected override void CycleThink()
         {
-            World.AdvertisedPlayerCount = Player.GetWorldPlayers(World)
-                .Where(p => p.IsAlive || p.IsStillPlaying)
-                .Where(p => !(p is Robot))
-                .Count();
+            int count = 0;
+            var players = Player.GetWorldPlayers(World);
+            for (int i = 0; i < players.Count; i++)
+            {
+                var p = players[i];
+                if ((p.IsAlive || p.IsStillPlaying) && !(p is Robot))
+                    count++;
+            }
+            World.AdvertisedPlayerCount = count;
 
             if (World.AdvertisedPlayerCount > 0)
                 EmptySince = World.Time;

@@ -68,7 +68,8 @@ namespace Game.Engine.Core
                 if (bullet.Consumed)
                     return false;
 
-                if (Vector2.Distance(projectedBody.Position, this.Position) <= this.Size + projectedBody.Size)
+                float hitRadius = this.Size + projectedBody.Size;
+                if (Vector2.DistanceSquared(projectedBody.Position, this.Position) <= hitRadius * hitRadius)
                     return true;
             }
 

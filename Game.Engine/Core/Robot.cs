@@ -61,20 +61,36 @@ namespace Game.Engine.Core
             if (!IsAlive)
                 return;
 
-            var player =
-                GetWorldPlayers(World)
-                    .Where(p => p.IsAlive)
-                    .Where(p => ExcludeFleet == null || (p.Fleet != ExcludeFleet && (p as Robot)?.ExcludeFleet != ExcludeFleet))
-                    .Where(p => (p.Fleet?.Ships?.Count() ?? 0) > 0)
-                    .Where(p => AttackRobots || (!p.Name?.StartsWith("🤖") ?? true))
-                    .Where(p => p != this)
-                    .OrderBy(p => Vector2.Distance(p.Fleet.FleetCenter, this.Fleet.FleetCenter))
-                    .FirstOrDefault();
-            var vel = Vector2.Zero;
-            if (player != null)
-            {
-                vel += player.Fleet.FleetCenter - this.Fleet.FleetCenter;
+            var myCenter = this.Fleet.FleetCenter;
+            var myFleetId = this.Fleet.ID;
 
+            Player targetPlayer = null;
+            float bestPlayerDistSq = float.MaxValue;
+            var worldPlayers = GetWorldPlayers(World);
+            for (int i = 0; i < worldPlayers.Count; i++)
+            {
+                var p = worldPlayers[i];
+                if (p == this || !p.IsAlive)
+                    continue;
+                if (ExcludeFleet != null && (p.Fleet == ExcludeFleet || (p as Robot)?.ExcludeFleet == ExcludeFleet))
+                    continue;
+                if (p.Fleet == null || p.Fleet.Ships == null || p.Fleet.Ships.Count == 0)
+                    continue;
+                if (!AttackRobots && p.Name != null && p.Name.StartsWith("🤖"))
+                    continue;
+
+                float dSq = Vector2.DistanceSquared(p.Fleet.FleetCenter, myCenter);
+                if (dSq < bestPlayerDistSq)
+                {
+                    bestPlayerDistSq = dSq;
+                    targetPlayer = p;
+                }
+            }
+
+            var vel = Vector2.Zero;
+            if (targetPlayer != null)
+            {
+                vel += targetPlayer.Fleet.FleetCenter - myCenter;
                 this.ControlInput.ShootRequested = true;
             }
             else
@@ -82,24 +98,36 @@ namespace Game.Engine.Core
                 var angle = (float)((World.Time - SpawnTime) / 3000.0f) * MathF.PI * 2;
                 vel += new Vector2(MathF.Cos(angle), MathF.Sin(angle));
             }
+
             var danger = false;
-            var bullets = World.Bodies
-                .Where(b => b.Group?.GroupType == GroupTypes.VolleyBullet || b.Group?.GroupType == GroupTypes.VolleySeeker)
-                .Where(b => b.Group?.OwnerID != this.Fleet.ID)
-                .OrderBy(p => Vector2.Distance(p.Position, this.Fleet.FleetCenter))
-                .ToList();
-            if (bullets.Any())
+            Body closestBullet = null;
+            float bestBulletDistSq = float.MaxValue;
+            var bodies = World.Bodies;
+            for (int i = 0; i < bodies.Count; i++)
             {
+                var b = bodies[i];
+                var grp = b.Group;
+                if (grp == null || grp.OwnerID == myFleetId)
+                    continue;
+                if (grp.GroupType != GroupTypes.VolleyBullet && grp.GroupType != GroupTypes.VolleySeeker)
+                    continue;
 
-                var bullet = bullets.First();
-
-                var distance = Vector2.Distance(bullet.Position, this.Fleet.FleetCenter);
-                if (distance < 500)
+                float dSq = Vector2.DistanceSquared(b.Position, myCenter);
+                if (dSq < bestBulletDistSq)
                 {
-                    var avoid = (this.Fleet.FleetCenter - bullet.Position);
+                    bestBulletDistSq = dSq;
+                    closestBullet = b;
+                }
+            }
+
+            if (closestBullet != null)
+            {
+                if (bestBulletDistSq < 500f * 500f)
+                {
+                    var avoid = myCenter - closestBullet.Position;
                     vel += avoid * 20_000 / avoid.LengthSquared();
                 }
-                if (distance < 30)
+                if (bestBulletDistSq < 30f * 30f)
                 {
                     danger = true;
                 }

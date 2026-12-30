@@ -12,6 +12,7 @@ namespace Game.Engine.Core
         protected long MaximumCleanTime = 2000;
 
         public Envelope Envelope;
+        internal int WorldBodyIndex = -1;
         private bool ProjectedOnce = false;
 
         public uint ID { get; set; }

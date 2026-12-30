@@ -148,6 +148,7 @@ namespace Game.Engine.Core.Steering
             }
 
             // Pass 2: Single-pass pairwise smooth repulsion + radial contact dashpot + local alignment
+            float solidDiameterSq = solidDiameter * solidDiameter;
             for (int i = 0; i < count; i++)
             {
                 Vector2 posA = ships[i].Position;
@@ -157,51 +158,60 @@ namespace Game.Engine.Core.Steering
                 for (int j = i + 1; j < count; j++)
                 {
                     Vector2 posB = ships[j].Position;
-                    Vector2 momB = ships[j].Momentum;
-                    int spawnB = ships[j].SpawnTicksRemaining;
                     Vector2 rVec = posB - posA;
                     float distSq = rVec.LengthSquared();
+                    bool checkRepulsion = distSq < solidDiameterSq;
+                    bool checkAlign = alignWeight > 0f && alignRadius > 0.001f && distSq < alignRadiusSq;
 
-                    Vector2 midPoint = (posA + posB) * 0.5f;
-                    float localScale = compactionRadius > 0.001f
-                        ? 0.95f + 0.05f * Math.Clamp(Vector2.Distance(midPoint, mousePos) / compactionRadius, 0f, 1f)
-                        : 1f;
-                    float pairD = solidDiameter * localScale;
+                    if (!checkRepulsion && !checkAlign)
+                        continue;
 
-                    if (distSq < pairD * pairD)
+                    Vector2 momB = ships[j].Momentum;
+                    int spawnB = ships[j].SpawnTicksRemaining;
+
+                    if (checkRepulsion)
                     {
-                        Vector2 normal;
-                        float overlap;
-                        float smooth;
-                        if (distSq <= 0.001f)
-                        {
-                            float angle = i * 2.39996323f + j;
-                            normal = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
-                            overlap = pairD;
-                            smooth = 1f;
-                        }
-                        else
-                        {
-                            float dist = MathF.Sqrt(distSq);
-                            normal = rVec / dist;
-                            overlap = pairD - dist;
-                            smooth = 1f - (dist / pairD);
-                        }
+                        Vector2 midPoint = (posA + posB) * 0.5f;
+                        float localScale = compactionRadius > 0.001f
+                            ? 0.95f + 0.05f * Math.Clamp(Vector2.Distance(midPoint, mousePos) / compactionRadius, 0f, 1f)
+                            : 1f;
+                        float pairD = solidDiameter * localScale;
 
-                        float dispMag = pushStiffness * overlap * (0.5f + 0.5f * smooth);
-                        if (contactDamping > 0f && spawnA <= 0 && spawnB <= 0)
+                        if (distSq < pairD * pairD)
                         {
-                            float relVelN = Vector2.Dot(momB - momA, normal);
-                            if (relVelN < 0f)
-                                dispMag += (-relVelN * stepTimeMs) * contactDamping;
-                        }
+                            Vector2 normal;
+                            float overlap;
+                            float smooth;
+                            if (distSq <= 0.001f)
+                            {
+                                float angle = i * 2.39996323f + j;
+                                normal = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
+                                overlap = pairD;
+                                smooth = 1f;
+                            }
+                            else
+                            {
+                                float dist = MathF.Sqrt(distSq);
+                                normal = rVec / dist;
+                                overlap = pairD - dist;
+                                smooth = 1f - (dist / pairD);
+                            }
 
-                        Vector2 rawPush = normal * dispMag;
-                        intImp[i] += AttenuateSpawnPush(-rawPush, spawnA, spawnB, spawnRampTicks, settledPushScale, fleetForward, i, j, out _) * invStepMs;
-                        intImp[j] += AttenuateSpawnPush(rawPush, spawnB, spawnA, spawnRampTicks, settledPushScale, fleetForward, j, i, out _) * invStepMs;
+                            float dispMag = pushStiffness * overlap * (0.5f + 0.5f * smooth);
+                            if (contactDamping > 0f && spawnA <= 0 && spawnB <= 0)
+                            {
+                                float relVelN = Vector2.Dot(momB - momA, normal);
+                                if (relVelN < 0f)
+                                    dispMag += (-relVelN * stepTimeMs) * contactDamping;
+                            }
+
+                            Vector2 rawPush = normal * dispMag;
+                            intImp[i] += AttenuateSpawnPush(-rawPush, spawnA, spawnB, spawnRampTicks, settledPushScale, fleetForward, i, j, out _) * invStepMs;
+                            intImp[j] += AttenuateSpawnPush(rawPush, spawnB, spawnA, spawnRampTicks, settledPushScale, fleetForward, j, i, out _) * invStepMs;
+                        }
                     }
 
-                    if (alignWeight > 0f && alignRadius > 0.001f && spawnA <= 0 && spawnB <= 0 && distSq < alignRadiusSq)
+                    if (checkAlign && spawnA <= 0 && spawnB <= 0)
                     {
                         Vector2 dv = momB - momA;
                         alignVelSum[i] += dv;
@@ -340,6 +350,7 @@ namespace Game.Engine.Core.Steering
                 }
 
                 // 3. Pairwise solid-disc non-penetration pass with local mouse proximity compaction
+                float solidDiameterSq = solidDiameter * solidDiameter;
                 for (int i = 0; i < count; i++)
                 {
                     var posA = workPos[i];
@@ -350,6 +361,8 @@ namespace Game.Engine.Core.Steering
                         var posB = workPos[j];
                         var rVec = posB - posA;
                         float distSq = rVec.LengthSquared();
+                        if (distSq >= solidDiameterSq)
+                            continue;
 
                         Vector2 midPoint = (posA + posB) * 0.5f;
                         float distToMouse = Vector2.Distance(midPoint, mousePos);

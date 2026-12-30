@@ -231,8 +231,8 @@ namespace Game.Engine.Core
 
         private void UpdateDirtyBodies()
         {
-            foreach (var body in Bodies)
-                body.Update(Time);
+            for (int i = 0; i < Bodies.Count; i++)
+                Bodies[i].Update(Time);
         }
 
         private readonly List<Body> _dynamicBodiesBuffer = new List<Body>();
@@ -264,14 +264,16 @@ namespace Game.Engine.Core
             {
                 var body = Bodies[i];
                 body.Project(Time);
-                body.Envelope = new Envelope(
-                    body.Position.X - body.Size,
-                    body.Position.Y - body.Size,
-                    body.Position.X + body.Size,
-                    body.Position.Y + body.Size);
 
                 if (!body.IsStatic)
+                {
+                    body.Envelope = new Envelope(
+                        body.Position.X - body.Size,
+                        body.Position.Y - body.Size,
+                        body.Position.X + body.Size,
+                        body.Position.Y + body.Size);
                     _dynamicBodiesBuffer.Add(body);
+                }
             }
 
             RTreeDynamic.BulkLoad(_dynamicBodiesBuffer);
@@ -308,6 +310,7 @@ namespace Game.Engine.Core
 
         public void BodyAdd(Body body)
         {
+            body.WorldBodyIndex = Bodies.Count;
             Bodies.Add(body);
             if (body.IsStatic)
                 RTreeStatic.Insert(body);
@@ -315,9 +318,51 @@ namespace Game.Engine.Core
 
         public void BodyRemove(Body body)
         {
-            Bodies.Remove(body);
+            int idx = body.WorldBodyIndex;
+            if (idx < 0 || idx >= Bodies.Count || !ReferenceEquals(Bodies[idx], body))
+                idx = Bodies.IndexOf(body);
+
+            if (idx >= 0)
+            {
+                int lastIdx = Bodies.Count - 1;
+                if (idx != lastIdx)
+                {
+                    var lastBody = Bodies[lastIdx];
+                    Bodies[idx] = lastBody;
+                    lastBody.WorldBodyIndex = idx;
+                }
+                Bodies.RemoveAt(lastIdx);
+            }
+            body.WorldBodyIndex = -1;
+
             if (body.IsStatic)
                 RTreeStatic.Delete(body);
+        }
+
+        public void GroupAdd(Group group)
+        {
+            group.WorldGroupIndex = Groups.Count;
+            Groups.Add(group);
+        }
+
+        public void GroupRemove(Group group)
+        {
+            int idx = group.WorldGroupIndex;
+            if (idx < 0 || idx >= Groups.Count || !ReferenceEquals(Groups[idx], group))
+                idx = Groups.IndexOf(group);
+
+            if (idx >= 0)
+            {
+                int lastIdx = Groups.Count - 1;
+                if (idx != lastIdx)
+                {
+                    var lastGroup = Groups[lastIdx];
+                    Groups[idx] = lastGroup;
+                    lastGroup.WorldGroupIndex = idx;
+                }
+                Groups.RemoveAt(lastIdx);
+            }
+            group.WorldGroupIndex = -1;
         }
 
         public float DistanceOutOfBounds(Vector2 position, int buffer = 0)
