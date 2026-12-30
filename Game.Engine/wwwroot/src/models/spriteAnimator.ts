@@ -410,9 +410,15 @@ export class SpriteAnimator {
       case LayerAnimType.Bullet:
         this._applyBulletAlpha(layer, ctx, now, AC);
         break;
-      default:
+      default: {
         // Textures that don't match any animated category retain their definition alpha.
+        const baseAlpha = layer.baseAlpha ?? 1.0;
+        layer.alpha = isBlinkDimmed
+          ? baseAlpha * AC.INVULN_BLINK_DIM_ALPHA
+          : baseAlpha;
+        layer.visible = layer.alpha > 0.01;
         break;
+      }
     }
   }
 
