@@ -1,4 +1,5 @@
-FROM microsoft/dotnet:2.1-sdk
+FROM mcr.microsoft.com/dotnet/aspnet:7.0
 WORKDIR /app
-CMD ["dotnet", "Game.Engine.dll"]
 COPY . /app
+EXPOSE 5000
+ENTRYPOINT ["dotnet", "Game.Engine.dll"]
