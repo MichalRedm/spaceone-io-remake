@@ -96,6 +96,7 @@ Kinematic calculations and spatial offsets for multi-ship formations.
 | `Game.Engine/Networking/ObserverMode.cs` | `ObserverMode` (enum) | Camera/HUD tracking modes (`PlayerId`, `PlayerName`, `FleetId`, `Leader`, `Auto`, `Point`) for observer connections. |
 | `Game.Engine/Networking/ObserverTarget.cs` | `ObserverTarget` | Parses `observe:*` wire commands from `NetControlInput.SpectateControl` with POV mirroring and viewport radius bounds. |
 | `Game.Engine/Networking/BodyCache.cs` | `BodyCache` | Delta compression tracker; computes body appearance/update/deletion sets sent to each client. |
+| `Game.Engine/Networking/SerializedLeaderboard.cs` | `SerializedLeaderboard` | Immutable, pre-serialized `NetLeaderboard` FlatBuffers payload shared across all connections in a world. |
 | `Game.Engine.Networking.FlatBuffers/game.fbs` | FlatBuffers Schema | The binary wire protocol definition: `NetWorldView`, `NetControlInput`, `NetSpawn`, `NetPing`, `NetLeaderboard`, `NetEvent`. |
 
 ---
