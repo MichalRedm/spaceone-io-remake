@@ -18,6 +18,16 @@ namespace Game.Engine.Networking
         private readonly List<uint> _staleBodyIds = new List<uint>();
         private readonly List<uint> _staleGroupIds = new List<uint>();
 
+        public const byte PriorityFarOffScreen = 0;
+        public const byte PriorityNearScreen = 1;
+        public const byte PriorityOnScreen = 2;
+        public const byte PriorityOwnFleet = 3;
+
+        private const float OnScreenHalfWidth = 650f;
+        private const float OnScreenHalfHeight = 420f;
+        private const float NearScreenHalfWidth = 1050f;
+        private const float NearScreenHalfHeight = 800f;
+
         private const int MaxBodyPoolSize = 512;
         private const int MaxGroupPoolSize = 256;
         private readonly Stack<BucketBody> _bodyBucketPool = new Stack<BucketBody>(128);
@@ -30,13 +40,34 @@ namespace Game.Engine.Networking
 
             // project the current bodies and calculate errors
             foreach (var bucket in Bodies.Values)
-                bucket.Project(time);
+            {
+                if (!bucket.Stale)
+                    bucket.Project(time);
+                else
+                    bucket.Error = 0f;
+            }
 
             foreach (var bucket in Groups.Values)
-                bucket.CalculateError();
+            {
+                if (!bucket.Stale)
+                    bucket.CalculateError();
+                else
+                    bucket.Error = 0f;
+            }
         }
 
         public void Update(IReadOnlyList<Body> dynamicBodies, IReadOnlyList<Body> staticBodies, uint time)
+        {
+            Update(dynamicBodies, staticBodies, time, Vector2.Zero, 0u, 40f);
+        }
+
+        public void Update(
+            IReadOnlyList<Body> dynamicBodies,
+            IReadOnlyList<Body> staticBodies,
+            uint time,
+            Vector2 cameraPosition,
+            uint followFleetId,
+            float stepTimeMs = 40f)
         {
             foreach (var bucket in Groups.Values)
                 bucket.Stale = true;
@@ -48,10 +79,20 @@ namespace Game.Engine.Networking
             MarkBodiesVisible(staticBodies);
 
             foreach (var bucket in Bodies.Values)
-                bucket.Project(time);
+            {
+                if (!bucket.Stale)
+                    bucket.Project(time, cameraPosition, followFleetId, stepTimeMs);
+                else
+                    bucket.Error = 0f;
+            }
 
             foreach (var bucket in Groups.Values)
-                bucket.CalculateError();
+            {
+                if (!bucket.Stale)
+                    bucket.CalculateError();
+                else
+                    bucket.Error = 0f;
+            }
         }
 
         private BucketBody RentBodyBucket(Body body)
@@ -61,6 +102,7 @@ namespace Game.Engine.Networking
             bucket.HasClient = false;
             bucket.Stale = false;
             bucket.Error = 0f;
+            bucket.Priority = 0;
             return bucket;
         }
 
@@ -104,7 +146,11 @@ namespace Game.Engine.Networking
             }
         }
 
-        private static readonly Comparison<BucketBody> _bodyErrorComparer = (a, b) => b.Error.CompareTo(a.Error);
+        private static readonly Comparison<BucketBody> _bodyErrorComparer = (a, b) =>
+        {
+            int p = b.Priority.CompareTo(a.Priority);
+            return p != 0 ? p : b.Error.CompareTo(a.Error);
+        };
         private static readonly Comparison<BucketGroup> _groupErrorComparer = (a, b) => b.Error.CompareTo(a.Error);
 
         public List<BucketBody> BodiesByError()
@@ -240,6 +286,7 @@ namespace Game.Engine.Networking
                 bucket.HasClient = false;
                 bucket.Stale = false;
                 bucket.Error = 0f;
+                bucket.Priority = 0;
                 if (_bodyBucketPool.Count < MaxBodyPoolSize)
                     _bodyBucketPool.Push(bucket);
             }
@@ -306,6 +353,7 @@ namespace Game.Engine.Networking
             public bool HasClient { get; set; }
 
             public float Error { get; set; }
+            public byte Priority { get; set; }
             public bool Stale { get; set; }
 
             private const int DISTANCE_THRESHOLD = 0;
@@ -318,6 +366,27 @@ namespace Game.Engine.Networking
 
             public void Project(uint time)
             {
+                Project(time, Vector2.Zero, 0u, 40f);
+            }
+
+            public void Project(uint time, Vector2 cameraPosition, uint followFleetId, float stepTimeMs = 40f)
+            {
+                if (followFleetId != 0 && BodyUpdated.Group != null && BodyUpdated.Group.ID == followFleetId)
+                {
+                    Priority = PriorityOwnFleet;
+                }
+                else
+                {
+                    float dx = MathF.Abs(BodyUpdated.Position.X - cameraPosition.X);
+                    float dy = MathF.Abs(BodyUpdated.Position.Y - cameraPosition.Y);
+                    if (dx <= OnScreenHalfWidth && dy <= OnScreenHalfHeight)
+                        Priority = PriorityOnScreen;
+                    else if (dx <= NearScreenHalfWidth && dy <= NearScreenHalfHeight)
+                        Priority = PriorityNearScreen;
+                    else
+                        Priority = PriorityFarOffScreen;
+                }
+
                 if (HasClient && BodyClient != null)
                 {
                     if (BodyClient.DefinitionTime == BodyUpdated.DefinitionTime)
@@ -326,11 +395,15 @@ namespace Game.Engine.Networking
                     {
                         BodyClient.Project(time);
                         var distance = Vector2.Distance(BodyClient.Position, BodyUpdated.Position);
+                        var velocityDistance = Vector2.Distance(BodyClient.Momentum, BodyUpdated.Momentum) * stepTimeMs;
+                        var angleDiff = MathF.Abs(BodyClient.Angle - BodyUpdated.Angle);
+                        var angularVelocityDiff = MathF.Abs(BodyClient.AngularVelocity - BodyUpdated.AngularVelocity) * stepTimeMs;
                         Error =
                             (distance > DISTANCE_THRESHOLD
                                 ? WEIGHT_DISTANCE * distance
                                 : 0f)
-                            + WEIGHT_ANGLE * MathF.Abs(BodyClient.Angle - BodyUpdated.Angle)
+                            + WEIGHT_DISTANCE * velocityDistance
+                            + WEIGHT_ANGLE * (angleDiff + angularVelocityDiff)
                             + WEIGHT_SIZE * MathF.Abs(BodyClient.Size - BodyUpdated.Size)
                             + WEIGHT_MODE * MathF.Abs(BodyClient.Mode - BodyUpdated.Mode)
                             + WEIGHT_SPRITE * (BodyClient.Sprite != BodyUpdated.Sprite ? 1f : 0f);

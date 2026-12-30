@@ -51,6 +51,10 @@ namespace Game.Engine.Networking
         public uint ClientVPS { get; set; } = 0;
         public uint ClientUPS { get; set; } = 0;
         public uint ClientCS { get; set; } = 0;
+        private const uint MaxPlayerBandwidth = 150u;
+        private const uint MaxObserverBandwidth = 1000u;
+        private const int MaxOnScreenBurstUpdates = 400;
+
         public uint Bandwidth { get; set; } = 100;
         public uint Latency { get; set; } = 0;
 
@@ -404,6 +408,9 @@ namespace Game.Engine.Networking
                     Hook snapshotHook = null;
                     SerializedLeaderboard lbSnapshot = null;
 
+                    var builder = _viewBuilder;
+                    bool hookChanged = false;
+
                     world.EnterReadLock();
                     try
                     {
@@ -507,12 +514,206 @@ namespace Game.Engine.Networking
 
                             var dynamicBodies = world.SearchDynamic(in playerViewport);
                             var staticBodies = world.SearchStatic(in playerViewport);
+                            float stepTimeMs = snapshotHook.StepTime > 0 ? snapshotHook.StepTime : 40f;
 
                             BodyCache.Update(
                                 dynamicBodies,
                                 staticBodies,
-                                snapshotTime
+                                snapshotTime,
+                                followBody.Position,
+                                followFleetId,
+                                stepTimeMs
                             );
+
+                            builder.Clear();
+
+                            var updates = BodyCache.BodiesByError();
+                            int maxUpdates = Math.Min(updates.Count, (int)this.Bandwidth);
+                            if (!IsObserver && this.Bandwidth >= MaxPlayerBandwidth)
+                            {
+                                int onScreenLimit = Math.Min(updates.Count, MaxOnScreenBurstUpdates);
+                                while (maxUpdates < onScreenLimit && updates[maxUpdates].Priority >= BodyCache.PriorityOnScreen)
+                                    maxUpdates++;
+                            }
+                            var updatedGroups = BodyCache.GroupsByError();
+
+                            _groupOffsetsScratch.Clear();
+                            for (int i = 0; i < updatedGroups.Count; i++)
+                            {
+                                var serverGroup = updatedGroups[i].GroupUpdated;
+
+                                var caption = builder.CreateString(serverGroup.Caption ?? " ");
+                                var color = builder.CreateString(serverGroup.Color ?? "");
+                                var customData = builder.CreateString(serverGroup.CustomData ?? "");
+
+                                _groupOffsetsScratch.Add(NetGroup.CreateNetGroup(builder,
+                                    group: serverGroup.ID,
+                                    type: (byte)serverGroup.GroupType,
+                                    captionOffset: caption,
+                                    zindex: serverGroup.ZIndex,
+                                    owner: serverGroup.OwnerID,
+                                    colorOffset: color,
+                                    customDataOffset: customData
+                                ));
+                            }
+
+                            NetWorldView.StartGroupsVector(builder, _groupOffsetsScratch.Count);
+                            for (int i = _groupOffsetsScratch.Count - 1; i >= 0; i--)
+                                builder.AddOffset(_groupOffsetsScratch[i].Value);
+                            var groupsVector = builder.EndVector();
+
+                            for (int i = 0; i < updatedGroups.Count; i++)
+                            {
+                                var entry = updatedGroups[i];
+                                if (entry.GroupClient == null)
+                                    entry.GroupClient = new Game.Engine.Core.Group();
+                                entry.GroupClient.UpdateFrom(entry.GroupUpdated);
+                                entry.HasClient = true;
+                            }
+
+                            var staleGroupIds = BodyCache.CollectStaleGroupIds();
+                            NetWorldView.StartGroupDeletesVector(builder, staleGroupIds.Count);
+                            for (int i = staleGroupIds.Count - 1; i >= 0; i--)
+                                builder.AddUint(staleGroupIds[i]);
+                            var groupDeletesVector = builder.EndVector();
+
+                            NetWorldView.StartUpdatesVector(builder, maxUpdates);
+                            for (int i = 0; i < maxUpdates; i++)
+                            {
+                                var serverBody = updates[i].BodyUpdated;
+
+                                NetBody.CreateNetBody(builder,
+                                    Id: serverBody.ID,
+                                    DefinitionTime: serverBody.DefinitionTime,
+                                    originalPosition_X: serverBody.OriginalPosition.X,
+                                    originalPosition_Y: serverBody.OriginalPosition.Y,
+                                    velocity_X: serverBody.Momentum.X,
+                                    velocity_Y: serverBody.Momentum.Y,
+                                    OriginalAngle: serverBody.OriginalAngle,
+                                    AngularVelocity: serverBody.AngularVelocity,
+                                    Size: (byte)(serverBody.Size / 5),
+                                    Sprite: (ushort)serverBody.Sprite,
+                                    Mode: serverBody.Mode,
+                                    Group: serverBody.Group?.ID ?? 0);
+                            }
+
+                            var updatesVector = builder.EndVector();
+
+                            for (int i = 0; i < maxUpdates; i++)
+                            {
+                                var entry = updates[i];
+                                if (entry.BodyClient == null)
+                                    entry.BodyClient = new Body();
+                                entry.BodyClient.UpdateFrom(entry.BodyUpdated);
+                                entry.HasClient = true;
+                            }
+
+                            var staleBodyIds = BodyCache.CollectStaleBodyIds();
+                            NetWorldView.StartDeletesVector(builder, staleBodyIds.Count);
+                            for (int i = staleBodyIds.Count - 1; i >= 0; i--)
+                                builder.AddUint(staleBodyIds[i]);
+                            var deletesVector = builder.EndVector();
+
+                            List<PlayerMessage> messages;
+                            if (mirrorPov)
+                            {
+                                _mirroredMessageScratch.Clear();
+                                while (_mirroredMessages.TryDequeue(out var mirroredMsg))
+                                    _mirroredMessageScratch.Add(mirroredMsg);
+                                messages = _mirroredMessageScratch.Count > 0 ? _mirroredMessageScratch : null;
+                            }
+                            else if (IsObserver)
+                            {
+                                messages = null;
+                            }
+                            else
+                            {
+                                messages = player.GetMessages();
+                            }
+
+                            VectorOffset announcementsVector = new VectorOffset();
+                            if (messages != null && messages.Count > 0)
+                            {
+                                _announcementOffsetsScratch.Clear();
+                                for (int i = 0; i < messages.Count; i++)
+                                {
+                                    var e = messages[i];
+                                    var stringType = builder.CreateString(e.Type ?? "");
+                                    var stringMessage = builder.CreateString(e.Message ?? "");
+                                    var stringExtraData = e.ExtraData != null
+                                        ? builder.CreateString(JsonConvert.SerializeObject(e.ExtraData))
+                                        : new StringOffset();
+
+                                    NetAnnouncement.StartNetAnnouncement(builder);
+                                    NetAnnouncement.AddType(builder, stringType);
+                                    NetAnnouncement.AddText(builder, stringMessage);
+                                    if (e.ExtraData != null)
+                                        NetAnnouncement.AddExtraData(builder, stringExtraData);
+                                    NetAnnouncement.AddPointsDelta(builder, e.PointsDelta);
+
+                                    _announcementOffsetsScratch.Add(NetAnnouncement.EndNetAnnouncement(builder));
+                                }
+
+                                NetWorldView.StartAnnouncementsVector(builder, _announcementOffsetsScratch.Count);
+                                for (int i = _announcementOffsetsScratch.Count - 1; i >= 0; i--)
+                                    builder.AddOffset(_announcementOffsetsScratch[i].Value);
+                                announcementsVector = builder.EndVector();
+                            }
+
+                            StringOffset customOffset = new StringOffset();
+                            if (followFleetCustomData != null && followFleetCustomData != CustomData)
+                                customOffset = builder.CreateString(followFleetCustomData);
+
+                            NetWorldView.StartNetWorldView(builder);
+
+                            // define camera
+                            var cameraBody = NetBody.CreateNetBody(
+                                builder,
+                                Id: 0,
+                                DefinitionTime: camDefTime,
+                                originalPosition_X: camOrigPos.X,
+                                originalPosition_Y: camOrigPos.Y,
+                                velocity_X: camMom.X,
+                                velocity_Y: camMom.Y,
+                                OriginalAngle: camOrigAngle,
+                                AngularVelocity: 0,
+                                Size: 0,
+                                Sprite: 0,
+                                Mode: 0,
+                                Group: 0
+                            );
+
+                            NetWorldView.AddCamera(builder, cameraBody);
+                            NetWorldView.AddIsAlive(builder, viewIsAlive);
+                            NetWorldView.AddTime(builder, snapshotTime);
+
+                            NetWorldView.AddUpdates(builder, updatesVector);
+                            NetWorldView.AddDeletes(builder, deletesVector);
+
+                            NetWorldView.AddGroups(builder, groupsVector);
+                            NetWorldView.AddGroupDeletes(builder, groupDeletesVector);
+                            if (messages != null && messages.Count > 0)
+                                NetWorldView.AddAnnouncements(builder, announcementsVector);
+
+                            if (followFleetCustomData != null && followFleetCustomData != CustomData)
+                                NetWorldView.AddCustomData(builder, customOffset);
+                            CustomData = followFleetCustomData;
+
+                            NetWorldView.AddPlayerCount(builder, snapshotPlayerCount);
+                            NetWorldView.AddSpectatorCount(builder, (uint)spectatorCount);
+
+                            NetWorldView.AddCooldownBoost(builder, viewCooldownBoost);
+                            NetWorldView.AddCooldownShoot(builder, viewCooldownShoot);
+                            NetWorldView.AddWorldSize(builder, snapshotWorldSize);
+                            NetWorldView.AddFleetID(builder, followFleetId);
+
+                            var worldView = NetWorldView.EndNetWorldView(builder);
+
+                            hookChanged = HookHash != snapshotHookHash;
+                            HookHash = snapshotHookHash;
+
+                            var q = NetQuantum.CreateNetQuantum(builder, AllMessages.NetWorldView, worldView.Value);
+                            builder.Finish(q.Value);
                         }
                     }
                     finally
@@ -520,189 +721,9 @@ namespace Game.Engine.Networking
                         world.ExitReadLock();
                     }
 
-                    var builder = _viewBuilder;
-
                     if (hasFollowBody)
                     {
-                        builder.Clear();
-
-                        var updates = BodyCache.BodiesByError();
-                        int maxUpdates = Math.Min(updates.Count, (int)this.Bandwidth);
-                        var updatedGroups = BodyCache.GroupsByError();
-
-                        _groupOffsetsScratch.Clear();
-                        for (int i = 0; i < updatedGroups.Count; i++)
-                        {
-                            var serverGroup = updatedGroups[i].GroupUpdated;
-
-                            var caption = builder.CreateString(serverGroup.Caption ?? " ");
-                            var color = builder.CreateString(serverGroup.Color ?? "");
-                            var customData = builder.CreateString(serverGroup.CustomData ?? "");
-
-                            _groupOffsetsScratch.Add(NetGroup.CreateNetGroup(builder,
-                                group: serverGroup.ID,
-                                type: (byte)serverGroup.GroupType,
-                                captionOffset: caption,
-                                zindex: serverGroup.ZIndex,
-                                owner: serverGroup.OwnerID,
-                                colorOffset: color,
-                                customDataOffset: customData
-                            ));
-                        }
-
-                        NetWorldView.StartGroupsVector(builder, _groupOffsetsScratch.Count);
-                        for (int i = _groupOffsetsScratch.Count - 1; i >= 0; i--)
-                            builder.AddOffset(_groupOffsetsScratch[i].Value);
-                        var groupsVector = builder.EndVector();
-
-                        for (int i = 0; i < updatedGroups.Count; i++)
-                        {
-                            var entry = updatedGroups[i];
-                            if (entry.GroupClient == null)
-                                entry.GroupClient = new Game.Engine.Core.Group();
-                            entry.GroupClient.UpdateFrom(entry.GroupUpdated);
-                            entry.HasClient = true;
-                        }
-
-                        var staleGroupIds = BodyCache.CollectStaleGroupIds();
-                        NetWorldView.StartGroupDeletesVector(builder, staleGroupIds.Count);
-                        for (int i = staleGroupIds.Count - 1; i >= 0; i--)
-                            builder.AddUint(staleGroupIds[i]);
-                        var groupDeletesVector = builder.EndVector();
-
-                        NetWorldView.StartUpdatesVector(builder, maxUpdates);
-                        for (int i = 0; i < maxUpdates; i++)
-                        {
-                            var serverBody = updates[i].BodyUpdated;
-
-                            NetBody.CreateNetBody(builder,
-                                Id: serverBody.ID,
-                                DefinitionTime: serverBody.DefinitionTime,
-                                originalPosition_X: serverBody.OriginalPosition.X,
-                                originalPosition_Y: serverBody.OriginalPosition.Y,
-                                velocity_X: serverBody.Momentum.X,
-                                velocity_Y: serverBody.Momentum.Y,
-                                OriginalAngle: serverBody.OriginalAngle,
-                                AngularVelocity: serverBody.AngularVelocity,
-                                Size: (byte)(serverBody.Size / 5),
-                                Sprite: (ushort)serverBody.Sprite,
-                                Mode: serverBody.Mode,
-                                Group: serverBody.Group?.ID ?? 0);
-                        }
-
-                        var updatesVector = builder.EndVector();
-
-                        for (int i = 0; i < maxUpdates; i++)
-                        {
-                            var entry = updates[i];
-                            if (entry.BodyClient == null)
-                                entry.BodyClient = new Body();
-                            entry.BodyClient.UpdateFrom(entry.BodyUpdated);
-                            entry.HasClient = true;
-                        }
-
-                        var staleBodyIds = BodyCache.CollectStaleBodyIds();
-                        NetWorldView.StartDeletesVector(builder, staleBodyIds.Count);
-                        for (int i = staleBodyIds.Count - 1; i >= 0; i--)
-                            builder.AddUint(staleBodyIds[i]);
-                        var deletesVector = builder.EndVector();
-
-                        List<PlayerMessage> messages;
-                        if (mirrorPov)
-                        {
-                            _mirroredMessageScratch.Clear();
-                            while (_mirroredMessages.TryDequeue(out var mirroredMsg))
-                                _mirroredMessageScratch.Add(mirroredMsg);
-                            messages = _mirroredMessageScratch.Count > 0 ? _mirroredMessageScratch : null;
-                        }
-                        else if (IsObserver)
-                        {
-                            messages = null;
-                        }
-                        else
-                        {
-                            messages = player.GetMessages();
-                        }
-
-                        VectorOffset announcementsVector = new VectorOffset();
-                        if (messages != null && messages.Count > 0)
-                        {
-                            _announcementOffsetsScratch.Clear();
-                            for (int i = 0; i < messages.Count; i++)
-                            {
-                                var e = messages[i];
-                                var stringType = builder.CreateString(e.Type ?? "");
-                                var stringMessage = builder.CreateString(e.Message ?? "");
-                                var stringExtraData = e.ExtraData != null
-                                    ? builder.CreateString(JsonConvert.SerializeObject(e.ExtraData))
-                                    : new StringOffset();
-
-                                NetAnnouncement.StartNetAnnouncement(builder);
-                                NetAnnouncement.AddType(builder, stringType);
-                                NetAnnouncement.AddText(builder, stringMessage);
-                                if (e.ExtraData != null)
-                                    NetAnnouncement.AddExtraData(builder, stringExtraData);
-                                NetAnnouncement.AddPointsDelta(builder, e.PointsDelta);
-
-                                _announcementOffsetsScratch.Add(NetAnnouncement.EndNetAnnouncement(builder));
-                            }
-
-                            NetWorldView.StartAnnouncementsVector(builder, _announcementOffsetsScratch.Count);
-                            for (int i = _announcementOffsetsScratch.Count - 1; i >= 0; i--)
-                                builder.AddOffset(_announcementOffsetsScratch[i].Value);
-                            announcementsVector = builder.EndVector();
-                        }
-
-                        StringOffset customOffset = new StringOffset();
-                        if (followFleetCustomData != null && followFleetCustomData != CustomData)
-                            customOffset = builder.CreateString(followFleetCustomData);
-
-                        NetWorldView.StartNetWorldView(builder);
-
-                        // define camera
-                        var cameraBody = NetBody.CreateNetBody(
-                            builder,
-                            Id: 0,
-                            DefinitionTime: camDefTime,
-                            originalPosition_X: camOrigPos.X,
-                            originalPosition_Y: camOrigPos.Y,
-                            velocity_X: camMom.X,
-                            velocity_Y: camMom.Y,
-                            OriginalAngle: camOrigAngle,
-                            AngularVelocity: 0,
-                            Size: 0,
-                            Sprite: 0,
-                            Mode: 0,
-                            Group: 0
-                        );
-
-                        NetWorldView.AddCamera(builder, cameraBody);
-                        NetWorldView.AddIsAlive(builder, viewIsAlive);
-                        NetWorldView.AddTime(builder, snapshotTime);
-
-                        NetWorldView.AddUpdates(builder, updatesVector);
-                        NetWorldView.AddDeletes(builder, deletesVector);
-
-                        NetWorldView.AddGroups(builder, groupsVector);
-                        NetWorldView.AddGroupDeletes(builder, groupDeletesVector);
-                        if (messages != null && messages.Count > 0)
-                            NetWorldView.AddAnnouncements(builder, announcementsVector);
-
-                        if (followFleetCustomData != null && followFleetCustomData != CustomData)
-                            NetWorldView.AddCustomData(builder, customOffset);
-                        CustomData = followFleetCustomData;
-
-                        NetWorldView.AddPlayerCount(builder, snapshotPlayerCount);
-                        NetWorldView.AddSpectatorCount(builder, (uint)spectatorCount);
-
-                        NetWorldView.AddCooldownBoost(builder, viewCooldownBoost);
-                        NetWorldView.AddCooldownShoot(builder, viewCooldownShoot);
-                        NetWorldView.AddWorldSize(builder, snapshotWorldSize);
-                        NetWorldView.AddFleetID(builder, followFleetId);
-
-                        var worldView = NetWorldView.EndNetWorldView(builder);
-
-                        if (HookHash != snapshotHookHash)
+                        if (hookChanged)
                         {
                             this.Events.Enqueue(new BroadcastEvent
                             {
@@ -710,11 +731,6 @@ namespace Game.Engine.Networking
                                 Data = JsonConvert.SerializeObject(snapshotHook)
                             });
                         }
-
-                        HookHash = snapshotHookHash;
-
-                        var q = NetQuantum.CreateNetQuantum(builder, AllMessages.NetWorldView, worldView.Value);
-                        builder.Finish(q.Value);
 
                         await this.SendAsync(builder.DataBuffer, cancellationToken);
                     }
@@ -805,7 +821,7 @@ namespace Game.Engine.Networking
             this.ClientVPS = ping.Vps;
             this.ClientUPS = ping.Ups;
             this.ClientCS = ping.Cs;
-            uint maxBandwidth = IsObserver ? 1000u : 150u;
+            uint maxBandwidth = IsObserver ? MaxObserverBandwidth : MaxPlayerBandwidth;
             this.Bandwidth = Math.Min(ping.BandwidthThrottle, maxBandwidth);
             this.Latency = ping.Latency;
 
