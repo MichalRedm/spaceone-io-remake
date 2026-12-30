@@ -1,6 +1,7 @@
 param (
     [int]$NumPlayers = 40,
     [string]$SkillDistribution = "realistic", # realistic, mixed, noob, pro, intermediate, uniform
+    [string]$Server = "http://localhost:5000",
     [switch]$NoBuild = $false
 )
 
@@ -142,7 +143,7 @@ $batchFile = Join-Path $scriptDir "bot_batch_temp.json"
 $batchEntries | ConvertTo-Json -Depth 3 | Set-Content $batchFile
 
 $argsList = @(
-    "--server", "http://localhost:5000",
+    "--server", $Server,
     "player", "robots",
     "--type-name", "Game.Robots.Framework.HumanoidBot",
     "--batch", $batchFile
