@@ -98,6 +98,8 @@ export class Cache {
   private bodiesMap: Map<number, BodyState>;
   private groupsMap: Map<number, GroupState>;
   private bodiesByGroup: Map<number, Set<BodyState>>;
+  private bodyIndexedGroup: Map<number, number>;
+  private orphanBodySets: Set<BodyState>[];
   private sortedGroups: GroupState[];
   private groupsDirty: boolean;
   private defaultGroup: GroupState;
@@ -128,6 +130,8 @@ export class Cache {
     this.bodiesMap = new Map();
     this.groupsMap = new Map();
     this.bodiesByGroup = new Map();
+    this.bodyIndexedGroup = new Map();
+    this.orphanBodySets = [];
     this.sortedGroups = [];
     this.groupsDirty = true;
     this.defaultGroup = { ID: 0 };
@@ -135,27 +139,67 @@ export class Cache {
   }
 
   private addBodyToGroup(body: BodyState, groupID: number): void {
+    const indexedGroupID = this.bodyIndexedGroup.get(body.ID);
+    if (indexedGroupID === groupID) {
+      const existingSet = this.bodiesByGroup.get(groupID);
+      if (existingSet?.has(body)) {
+        return;
+      }
+    } else if (indexedGroupID !== undefined) {
+      this.removeBodyFromGroup(body);
+    }
+
     let set = this.bodiesByGroup.get(groupID);
     if (!set) {
       set = new Set<BodyState>();
       this.bodiesByGroup.set(groupID, set);
+      if (groupID !== 0 && !this.groupsMap.has(groupID)) {
+        this.groupsDirty = true;
+      }
     }
     set.add(body);
+    this.bodyIndexedGroup.set(body.ID, groupID);
   }
 
-  private removeBodyFromGroup(body: BodyState, groupID: number): void {
+  private removeBodyFromGroup(body: BodyState, fallbackGroupID?: number): void {
+    const groupID =
+      this.bodyIndexedGroup.get(body.ID) ??
+      fallbackGroupID ??
+      (body.Group || 0);
+    this.bodyIndexedGroup.delete(body.ID);
+
     const set = this.bodiesByGroup.get(groupID);
     if (set) {
       set.delete(body);
       if (set.size === 0 && groupID !== 0) {
         this.bodiesByGroup.delete(groupID);
+        if (!this.groupsMap.has(groupID)) {
+          this.groupsDirty = true;
+        }
       }
     }
+  }
+
+  private syncBodyGroup(body: BodyState, targetGroupID: number): void {
+    const indexedGroupID = this.bodyIndexedGroup.get(body.ID);
+    if (indexedGroupID === targetGroupID) {
+      return;
+    }
+    if (indexedGroupID !== undefined) {
+      this.removeBodyFromGroup(body);
+    }
+    this.addBodyToGroup(body, targetGroupID);
   }
 
   private sortGroups(): void {
     this.sortedGroups = Array.from(this.groupsMap.values());
     this.sortedGroups.sort((a, b) => (a.ZIndex ?? 0) - (b.ZIndex ?? 0));
+    this.orphanBodySets.length = 0;
+    for (const [groupID, bodies] of this.bodiesByGroup.entries()) {
+      if (groupID !== 0 && !this.groupsMap.has(groupID) && bodies.size > 0) {
+        this.orphanBodySets.push(bodies);
+      }
+    }
     this.groupsDirty = false;
   }
 
@@ -163,19 +207,27 @@ export class Cache {
    * Destroys all visual controllers and clears all cached entities and groups.
    */
   clear(): void {
-    this.foreach((body) => {
+    for (const body of this.bodiesMap.values()) {
       if (body?.renderer) body.renderer.destroy();
-    }, this);
+    }
 
-    this.foreachGroup((group) => {
+    if (this.defaultGroup.renderer) {
+      this.defaultGroup.renderer.destroy();
+      this.defaultGroup.renderer = undefined;
+    }
+    for (const group of this.groupsMap.values()) {
       if (group?.renderer) group.renderer.destroy();
-    });
+    }
+
+    FX.clear();
 
     this.bodies = {};
     this.groups = {};
     this.bodiesMap.clear();
     this.groupsMap.clear();
     this.bodiesByGroup.clear();
+    this.bodyIndexedGroup.clear();
+    this.orphanBodySets = [];
     this.sortedGroups = [];
     this.groupsDirty = true;
     Cache.count = 0;
@@ -242,7 +294,7 @@ export class Cache {
 
       const body = this.bodiesMap.get(deleteKey);
       if (body) {
-        this.removeBodyFromGroup(body, body.Group || 0);
+        this.removeBodyFromGroup(body);
         this.bodiesMap.delete(deleteKey);
         Cache.count--;
 
@@ -296,7 +348,10 @@ export class Cache {
       if (group) {
         if (group.renderer) group.renderer.destroy();
         this.groupsMap.delete(deleteKey);
-        this.bodiesByGroup.delete(deleteKey);
+        const groupSet = this.bodiesByGroup.get(deleteKey);
+        if (groupSet && groupSet.size === 0) {
+          this.bodiesByGroup.delete(deleteKey);
+        }
         this.groupsDirty = true;
       }
     }
@@ -335,6 +390,7 @@ export class Cache {
       const existing = this.bodiesMap.get(update.ID);
 
       if (existing && existing === update) {
+        this.syncBodyGroup(update, update.Group || 0);
         let group: GroupState | null = null;
         if (update.Group != 0) group = this.getGroup(update.Group) ?? null;
         update.group = group;
@@ -360,18 +416,8 @@ export class Cache {
       this.bodiesMap.set(update.ID, update);
 
       if (existing) {
-        if (existing.Group !== update.Group) {
-          this.removeBodyFromGroup(existing, existing.Group || 0);
-          this.addBodyToGroup(update, update.Group || 0);
-        } else {
-          const groupSet = this.bodiesByGroup.get(update.Group || 0);
-          if (groupSet) {
-            groupSet.delete(existing);
-            groupSet.add(update);
-          } else {
-            this.addBodyToGroup(update, update.Group || 0);
-          }
-        }
+        this.removeBodyFromGroup(existing);
+        this.addBodyToGroup(update, update.Group || 0);
 
         const spriteStr = String(update.Sprite || existing.Sprite || "");
         const isFlag =
@@ -660,6 +706,23 @@ export class Cache {
       }
     }
 
+    const orphanBodySets = this.orphanBodySets;
+    for (let i = 0; i < orphanBodySets.length; i++) {
+      const bodiesInGroup = orphanBodySets[i];
+      if (!bodiesInGroup) continue;
+      for (const body of bodiesInGroup) {
+        if (body.renderer) {
+          body.renderer.preRender(
+            currentTime,
+            interpolator,
+            fleetID,
+            camera,
+            frameNow,
+          );
+        }
+      }
+    }
+
     if (this.defaultGroup.renderer) {
       this.defaultGroup.renderer.preRender(
         currentTime,
@@ -711,6 +774,14 @@ export class Cache {
             action.call(thisObj, body);
           }
         }
+      }
+    }
+
+    for (let i = 0; i < this.orphanBodySets.length; i++) {
+      const bodiesInGroup = this.orphanBodySets[i];
+      if (!bodiesInGroup) continue;
+      for (const body of bodiesInGroup) {
+        action.call(thisObj, body);
       }
     }
   }

@@ -66,6 +66,7 @@ const _animator = new SpriteAnimator();
 export interface CustomSpriteLayer extends PIXI.Sprite {
   textureDefinition?: TextureDefinition;
   baseScale?: number;
+  baseAlpha?: number;
   baseOffset?: { x: number; y: number };
   baseRotation?: number;
   zOrder?: number;
@@ -406,8 +407,13 @@ export class RenderedObject {
       if (this.spriteLayers && this.spriteLayers.length) {
         for (let i = 0; i < this.spriteLayers.length; i++) {
           const layer = this.spriteLayers[i];
-          if (layer && !layer.parent) {
-            entityParent.addChild(layer);
+          if (layer) {
+            if (this._isCulled && layer.visible) {
+              layer.visible = false;
+            }
+            if (!layer.parent) {
+              entityParent.addChild(layer);
+            }
           }
         }
       }
@@ -483,16 +489,13 @@ export class RenderedObject {
         !camera || camera.isWorldPointInView(newPosition.x, newPosition.y, 350);
 
       if (!isVisible) {
-        if (!this._isCulled) {
-          if (this.spriteLayers && this.spriteLayers.length) {
-            for (let i = 0; i < this.spriteLayers.length; i++) {
-              const layer = this.spriteLayers[i];
-              if (layer && layer.visible) {
-                layer.visible = false;
-              }
+        if (this.spriteLayers && this.spriteLayers.length) {
+          for (let i = 0; i < this.spriteLayers.length; i++) {
+            const layer = this.spriteLayers[i];
+            if (layer && layer.visible) {
+              layer.visible = false;
             }
           }
-          this._isCulled = true;
         }
         if (this.emitterLayers && this.emitterLayers.length) {
           for (let i = 0; i < this.emitterLayers.length; i++) {
@@ -502,16 +505,9 @@ export class RenderedObject {
             }
           }
         }
+        this._isCulled = true;
       } else {
         if (this._isCulled) {
-          if (this.spriteLayers && this.spriteLayers.length) {
-            for (let i = 0; i < this.spriteLayers.length; i++) {
-              const layer = this.spriteLayers[i];
-              if (layer && !layer.visible) {
-                layer.visible = true;
-              }
-            }
-          }
           if (this.emitterLayers && this.emitterLayers.length) {
             for (let i = 0; i < this.emitterLayers.length; i++) {
               const emitter = this.emitterLayers[i];
@@ -525,11 +521,21 @@ export class RenderedObject {
         const ctx = this._buildAnimationContext();
         _animator.animate(ctx, newPosition, this.body.Size, frameNow);
       }
-    } else if (this.emitterLayers && this.emitterLayers.length) {
-      for (let i = 0; i < this.emitterLayers.length; i++) {
-        const emitter = this.emitterLayers[i];
-        if (emitter && emitter.emit) {
-          emitter.emit = false;
+    } else {
+      if (this.spriteLayers && this.spriteLayers.length) {
+        for (let i = 0; i < this.spriteLayers.length; i++) {
+          const layer = this.spriteLayers[i];
+          if (layer && layer.visible) {
+            layer.visible = false;
+          }
+        }
+      }
+      if (this.emitterLayers && this.emitterLayers.length) {
+        for (let i = 0; i < this.emitterLayers.length; i++) {
+          const emitter = this.emitterLayers[i];
+          if (emitter && emitter.emit) {
+            emitter.emit = false;
+          }
         }
       }
     }

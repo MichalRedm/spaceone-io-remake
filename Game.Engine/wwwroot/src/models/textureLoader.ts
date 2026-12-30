@@ -335,8 +335,11 @@ export class TextureLoader {
     pixiSprite.pivot.y = textures[0].height / 2;
     pixiSprite.x = 0;
     pixiSprite.y = 0;
+    // Keep hidden until SpriteAnimator.animate() positions, scales, and reveals it on-screen.
+    pixiSprite.visible = false;
 
     const layer = pixiSprite as CustomSpriteLayer;
+    layer.baseAlpha = pixiSprite.alpha;
     layer.baseScale = calculateScaleWithHeight(
       textureDefinition,
       textures[0].height,
