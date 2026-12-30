@@ -82,7 +82,11 @@ initPrivateWorld({
       currentWorld.isPrivate &&
       currentWorld.arenaID?.toLowerCase() === arenaId.toLowerCase()
     ) {
-      handlePrivateWorldClosed("Private arena closed");
+      // Server initiates a 3s "Universe Collapsing" sequence when players are connected;
+      // refresh the selector list so the closed card updates once torn down.
+      setTimeout(() => {
+        LobbyCallbacks.joinWorld?.(currentWorld ? currentWorld.world : "default");
+      }, 3200);
     } else {
       LobbyCallbacks.joinWorld?.("default");
     }
@@ -203,9 +207,42 @@ let currentWorld: WorldInfo | false = false;
 
 Controls.registerCanvas(canvas);
 
+const arenaClosingBanner = document.getElementById("arena-closing-banner");
+let isArenaClosing = false;
+let isArenaCollapseDangerShown = false;
+
+function resetArenaClosingUi(): void {
+  isArenaClosing = false;
+  isArenaCollapseDangerShown = false;
+  background.resetClosingFade();
+  if (arenaClosingBanner) {
+    arenaClosingBanner.hidden = true;
+    arenaClosingBanner.textContent = "";
+    arenaClosingBanner.classList.remove("arena-closing-banner--danger");
+  }
+}
+
 const connection = new Connection();
 connection.onPrivateWorldClosed = (reason: string) => {
+  resetArenaClosingUi();
   handlePrivateWorldClosed(reason);
+};
+connection.onArenaClosing = (phase: string, secondsLeft: number) => {
+  isArenaClosing = true;
+  if (arenaClosingBanner) {
+    arenaClosingBanner.hidden = false;
+    if (phase === "collapsing") {
+      if (!isArenaCollapseDangerShown) {
+        arenaClosingBanner.textContent = "ARENA CLOSING SOON";
+        arenaClosingBanner.classList.remove("arena-closing-banner--danger");
+      }
+      background.setClosingFade(true);
+    } else {
+      const secs = Math.max(1, Math.floor(secondsLeft));
+      arenaClosingBanner.textContent = `ARENA CLOSING SOON (${secs}s)`;
+      arenaClosingBanner.classList.remove("arena-closing-banner--danger");
+    }
+  }
 };
 
 function syncLiveClientSettings(): void {
@@ -738,6 +775,7 @@ LobbyCallbacks.onWorldJoin = function (worldKey: string, world?: WorldInfo) {
   }
 
   connection.disconnect();
+  resetArenaClosingUi();
   cache.empty();
   view = null;
   lastAliveState = false;
@@ -1073,6 +1111,19 @@ app.ticker.add(() => {
   );
   background.updateFocus(position);
   background.draw();
+  if (isArenaClosing) {
+    const fadedOut = background.updateClosingFade(1.0);
+    if (fadedOut && !isArenaCollapseDangerShown) {
+      isArenaCollapseDangerShown = true;
+      if (arenaClosingBanner) {
+        arenaClosingBanner.textContent = "DANGER! UNIVERSE COLLAPSING!";
+        arenaClosingBanner.classList.add("arena-closing-banner--danger");
+      }
+      if (dangerZoneWarning) {
+        dangerZoneWarning.classList.add("danger-zone-warning--visible");
+      }
+    }
+  }
   minimap.checkDisplay();
   leaderboard.renderLeaderArrow(position, cache, interpolator, gameTime);
 
@@ -1083,7 +1134,7 @@ app.ticker.add(() => {
     lastPosition = new Vector2(position.x, position.y);
   }
 
-  if (dangerZoneWarning) {
+  if (dangerZoneWarning && !isArenaCollapseDangerShown) {
     const isOutOfBounds =
       (Math.abs(position.x) > worldSize || Math.abs(position.y) > worldSize) &&
       Boolean(lastAliveState);

@@ -37,6 +37,8 @@ export class Connection {
   onDisconnected: () => void;
   /** Callback fired when the server closes a private arena intentionally. */
   onPrivateWorldClosed: (reason: string) => void;
+  /** Callback fired when the server sends an `arena_closing` lifecycle event. */
+  onArenaClosing: (phase: string, secondsLeft: number) => void;
   /** Whether client is in reload transition. */
   reloading: boolean;
   /** Whether disconnection was intentional. */
@@ -100,6 +102,7 @@ export class Connection {
     this.onConnected = () => {};
     this.onDisconnected = () => {};
     this.onPrivateWorldClosed = () => {};
+    this.onArenaClosing = () => {};
     this.reloading = false;
     this.disconnecting = false;
     this.connected = false;
@@ -578,6 +581,16 @@ export class Connection {
 
           if (eventType === "hook") {
             WorldConfig.updateFromHook(netEvent.data);
+          } else if (eventType === "arena_closing") {
+            const phase =
+              typeof netEvent.data.phase === "string"
+                ? netEvent.data.phase
+                : "warning";
+            const secondsLeft =
+              typeof netEvent.data.secondsLeft === "number"
+                ? netEvent.data.secondsLeft
+                : 0;
+            this.onArenaClosing(phase, secondsLeft);
           } else {
             if (netEvent.data.roles !== undefined) {
               window.discordData = netEvent;

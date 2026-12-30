@@ -1,8 +1,10 @@
 namespace Game.Engine.Core;
 
+using Game.API.Common;
 using Game.API.Common.Models;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -207,6 +209,22 @@ public sealed class PrivateWorldManager : BackgroundService
         if (!world.PrivateMetadata.VerifyOwnerToken(ownerToken))
             return (false, HttpStatusCode.Forbidden, "Invalid owner token.");
 
+        int humanCount = CountActiveHumans(world);
+        if (humanCount > 0)
+        {
+            if (world.PrivateMetadata.TryBeginCollapse(DateTimeOffset.UtcNow, 3))
+            {
+                _logger.LogInformation("Owner initiated 3s collapse for private world '{WorldKey}' (ArenaID: {ArenaID})", world.WorldKey, world.ArenaID);
+                BroadcastArenaClosing(world, "collapsing", 3);
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(3000);
+                    Worlds.Destroy(world);
+                });
+            }
+            return (true, HttpStatusCode.OK, null);
+        }
+
         _logger.LogInformation("Owner closed private world '{WorldKey}' (ArenaID: {ArenaID})", world.WorldKey, world.ArenaID);
         Worlds.Destroy(world);
         return (true, HttpStatusCode.OK, null);
@@ -245,9 +263,41 @@ public sealed class PrivateWorldManager : BackgroundService
                 continue;
 
             int humanCount = CountActiveHumans(world);
-            world.PrivateMetadata.UpdateOccupancy(humanCount, nowUtc);
+            var meta = world.PrivateMetadata;
+            meta.UpdateOccupancy(humanCount, nowUtc);
 
-            if (world.PrivateMetadata.IsExpired(nowUtc))
+            if (meta.CollapseStarted)
+            {
+                if (meta.IsExpired(nowUtc))
+                {
+                    toDestroy ??= new List<World>();
+                    toDestroy.Add(world);
+                }
+                continue;
+            }
+
+            if (humanCount > 0)
+            {
+                int effectiveRemaining = meta.GetEffectiveRemainingSeconds(nowUtc);
+                if (effectiveRemaining <= 3)
+                {
+                    if (meta.TryBeginCollapse(nowUtc, 3))
+                    {
+                        BroadcastArenaClosing(world, "collapsing", 3);
+                        _ = Task.Run(async () =>
+                        {
+                            await Task.Delay(3000);
+                            Worlds.Destroy(world);
+                        });
+                    }
+                    continue;
+                }
+                if (effectiveRemaining <= 60 && meta.TryMarkWarningSent())
+                {
+                    BroadcastArenaClosing(world, "warning", effectiveRemaining);
+                }
+            }
+            else if (meta.IsExpired(nowUtc))
             {
                 toDestroy ??= new List<World>();
                 toDestroy.Add(world);
@@ -263,6 +313,24 @@ public sealed class PrivateWorldManager : BackgroundService
                 "Expiring private world '{WorldKey}' (ArenaID: {ArenaID}, Empty: {IsEmpty})",
                 world.WorldKey, world.ArenaID, world.PrivateMetadata.IsEmpty);
             Worlds.Destroy(world);
+        }
+    }
+
+    private static void BroadcastArenaClosing(World world, string phase, int secondsLeft)
+    {
+        string payload = JsonConvert.SerializeObject(new { phase, secondsLeft });
+        var players = Player.GetWorldPlayers(world);
+        for (int i = 0; i < players.Count; i++)
+        {
+            var conn = players[i]?.Connection;
+            if (conn != null)
+            {
+                conn.Events.Enqueue(new BroadcastEvent
+                {
+                    EventType = "arena_closing",
+                    Data = payload
+                });
+            }
         }
     }
 

@@ -8,6 +8,7 @@
 let activeToastContainer: HTMLElement | null = null;
 let activeToastElement: HTMLElement | null = null;
 let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+let protectedUntilMs = 0;
 
 /**
  * Ensures the root toast container exists in the DOM at the bottom-left position.
@@ -29,12 +30,19 @@ function getOrCreateToastContainer(): HTMLElement {
 
 /**
  * Dismisses the active toast notification with a smooth fade-out transition.
+ *
+ * @param force - If false (default), respects any active protection window (e.g. private arena closure toast).
  */
-export function dismissToast(): void {
+export function dismissToast(force = false): void {
+  if (!force && Date.now() < protectedUntilMs) {
+    return;
+  }
+
   if (dismissTimer) {
     clearTimeout(dismissTimer);
     dismissTimer = null;
   }
+  protectedUntilMs = 0;
 
   if (activeToastElement) {
     const el = activeToastElement;
@@ -57,12 +65,16 @@ export function dismissToast(): void {
  *
  * @param message - The error message text. Defaults to "Couldn't connect to an arena. Please try again".
  * @param durationMs - Time in milliseconds before automatically dismissing (default: 5000ms).
+ * @param protectFromDismiss - When true, ignores non-forced `dismissToast()` calls for `durationMs`.
  */
 export function showConnectionErrorToast(
   message = "Couldn't connect to an arena. Please try again",
   durationMs = 5000,
+  protectFromDismiss = false,
 ): void {
   const container = getOrCreateToastContainer();
+  protectedUntilMs =
+    protectFromDismiss && durationMs > 0 ? Date.now() + durationMs : 0;
 
   if (dismissTimer) {
     clearTimeout(dismissTimer);
@@ -94,7 +106,7 @@ export function showConnectionErrorToast(
 
     // Dismiss immediately on user click
     toast.addEventListener("click", () => {
-      dismissToast();
+      dismissToast(true);
     });
 
     container.appendChild(toast);
@@ -110,7 +122,7 @@ export function showConnectionErrorToast(
 
   if (durationMs > 0) {
     dismissTimer = setTimeout(() => {
-      dismissToast();
+      dismissToast(true);
     }, durationMs);
   }
 }

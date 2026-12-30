@@ -26,6 +26,10 @@ export class Background extends RenderedObject {
   backgroundSprites: (PIXI.TilingSprite | null)[] = [];
   /** Precomputed static trigonometry coordinate offsets per layer. */
   private baseOffsets: { x: number; y: number }[] = [];
+  /** Current starfield alpha multiplier [0, 1] used during arena collapse. */
+  private closingAlpha = 1.0;
+  /** Whether the starfield is actively fading out for arena collapse. */
+  private isClosingFading = false;
 
   /**
    * Constructs a Background renderer attached to `CustomContainer.backgroundGroup`.
@@ -37,6 +41,46 @@ export class Background extends RenderedObject {
     this.focus = new Vector2(0, 0);
     this.speeds = [];
     this.refreshSprite();
+  }
+
+  /**
+   * Starts or stops the original Spaceone.io starfield fadeout effect during arena collapse.
+   */
+  setClosingFade(active: boolean): void {
+    this.isClosingFading = active;
+  }
+
+  /**
+   * Resets the starfield fadeout state and restores full background opacity.
+   */
+  resetClosingFade(): void {
+    this.isClosingFading = false;
+    this.closingAlpha = 1.0;
+    if (this.backgroundSprites) {
+      for (let i = 0; i < this.backgroundSprites.length; i++) {
+        const sprite = this.backgroundSprites[i];
+        if (sprite) sprite.alpha = 1.0;
+      }
+    }
+  }
+
+  /**
+   * Advances the starfield fadeout (`0.015` per 60 FPS frame, matching original `GameRendering.cpp`).
+   *
+   * @returns True once the starfield has faded completely to black (`alpha <= 0`).
+   */
+  updateClosingFade(deltaFrames = 1.0): boolean {
+    if (!this.isClosingFading) return false;
+    if (this.closingAlpha > 0) {
+      this.closingAlpha = Math.max(0, this.closingAlpha - 0.015 * deltaFrames);
+      if (this.backgroundSprites) {
+        for (let i = 0; i < this.backgroundSprites.length; i++) {
+          const sprite = this.backgroundSprites[i];
+          if (sprite) sprite.alpha = this.closingAlpha;
+        }
+      }
+    }
+    return this.closingAlpha <= 0;
   }
 
   /**

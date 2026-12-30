@@ -910,6 +910,7 @@ export function handlePrivateWorldClosed(reason?: string): void {
       ? "This private arena does not exist or has expired."
       : "This private arena has closed.",
     5000,
+    true,
   );
 
   let fallbackTarget = "default";

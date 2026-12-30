@@ -13,6 +13,9 @@ public sealed class PrivateWorldMetadata
     private readonly object _syncLock = new();
     private readonly byte[] _ownerTokenHash;
     private DateTimeOffset? _emptySinceUtc;
+    private bool _warningSent;
+    private bool _collapseStarted;
+    private DateTimeOffset? _collapseDeadlineUtc;
 
     /// <summary>Client IP address that created this private world.</summary>
     public string CreatorIp { get; }
@@ -125,9 +128,54 @@ public sealed class PrivateWorldMetadata
         return emptyRemaining.HasValue ? Math.Min(maxRemaining, emptyRemaining.Value) : maxRemaining;
     }
 
-    /// <summary>Returns true when either the hard lifetime or idle timeout has elapsed.</summary>
+    /// <summary>Returns true when the 60s closing warning has already been broadcast.</summary>
+    public bool CollapseStarted
+    {
+        get
+        {
+            lock (_syncLock)
+            {
+                return _collapseStarted;
+            }
+        }
+    }
+
+    /// <summary>Atomically marks the closing warning as sent. Returns true only on the first call.</summary>
+    public bool TryMarkWarningSent()
+    {
+        lock (_syncLock)
+        {
+            if (_warningSent)
+                return false;
+            _warningSent = true;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Atomically transitions the arena into its final collapsing grace period.
+    /// Returns true only on the first call.
+    /// </summary>
+    public bool TryBeginCollapse(DateTimeOffset nowUtc, int graceSeconds = 3)
+    {
+        lock (_syncLock)
+        {
+            if (_collapseStarted)
+                return false;
+            _collapseStarted = true;
+            _collapseDeadlineUtc = nowUtc.AddSeconds(Math.Max(1, graceSeconds));
+            return true;
+        }
+    }
+
+    /// <summary>Returns true when either the collapse grace deadline or lifetime/idle timeout has elapsed.</summary>
     public bool IsExpired(DateTimeOffset nowUtc)
     {
+        lock (_syncLock)
+        {
+            if (_collapseDeadlineUtc.HasValue)
+                return nowUtc >= _collapseDeadlineUtc.Value;
+        }
         return GetEffectiveRemainingSeconds(nowUtc) <= 0;
     }
 }

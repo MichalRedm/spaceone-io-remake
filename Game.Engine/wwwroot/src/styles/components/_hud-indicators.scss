@@ -129,6 +129,28 @@ body.loading .tracking-arrow {
   }
 }
 
+.arena-closing-banner,
+#arena-closing-banner {
+  position: fixed;
+  top: calc(50% + 100 * var(--hud-unit));
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: calc(36 * var(--hud-unit));
+  font-weight: 700;
+  color: $color-text-main;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: $z-index-controls;
+  @include hud-text-stroke;
+
+  &--danger {
+    top: calc(25% + 72 * var(--hud-unit));
+    color: #ffdd66;
+  }
+}
+
 .fullscreen-clock,
 #clock {
   display: none;
