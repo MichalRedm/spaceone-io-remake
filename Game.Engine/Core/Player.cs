@@ -22,8 +22,7 @@ namespace Game.Engine.Core
 
         public Connection Connection { get; set; }
 
-        public static Dictionary<World, List<Player>> Players = new Dictionary<World, List<Player>>();
-        private static readonly object _playersLock = new object();
+        private static readonly List<Player> EmptyPlayers = new List<Player>(0);
 
         public int Score { get; set; }
         public int KillStreak { get; set; } = 0;
@@ -197,32 +196,14 @@ namespace Game.Engine.Core
 
         public static List<Player> GetWorldPlayers(World world)
         {
-            lock (_playersLock)
-            {
-                List<Player> worldPlayers = null;
-                if (!Players.ContainsKey(world))
-                {
-                    worldPlayers = new List<Player>();
-                    Players.Add(world, worldPlayers);
-                }
-                else
-                    worldPlayers = Players[world];
-
-                return worldPlayers;
-            }
+            return world != null ? world.WorldPlayers : EmptyPlayers;
         }
 
         /// <summary>
-        /// Thread-safely removes a disposed <see cref="World"/> entry from the static registry.
+        /// Retained for API compatibility; player lists are now owned directly by each <see cref="World"/> instance.
         /// </summary>
         public static void RemoveWorld(World world)
         {
-            if (world == null)
-                return;
-            lock (_playersLock)
-            {
-                Players.Remove(world);
-            }
         }
 
         public void SetInvulnerability(int duration)

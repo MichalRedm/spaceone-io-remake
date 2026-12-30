@@ -24,7 +24,10 @@
 
             // Count food per sector
             int[] counts = new int[totalSectors];
-            lock (World.Bodies)
+            bool acquiredRead = !World.IsWriteLockHeld;
+            if (acquiredRead)
+                World.EnterReadLock();
+            try
             {
                 foreach (var body in World.Bodies)
                 {
@@ -37,55 +40,52 @@
                         counts[row * m + col]++;
                     }
                 }
-            }
 
-            // Calculate inverse-count selection weights
-            float pressure = World.Hook.FoodSelectionPressure;
-            double[] weights = new double[totalSectors];
-            double sumWeights = 0.0;
-            for (int i = 0; i < totalSectors; i++)
-            {
-                double w = Math.Pow(counts[i] + 1.0, -pressure);
-                weights[i] = w;
-                sumWeights += w;
-            }
-
-            // Sample a sector
-            double r = Random.Shared.NextDouble() * sumWeights;
-            int chosenSector = 0;
-            double cumulative = 0.0;
-            for (int i = 0; i < totalSectors; i++)
-            {
-                cumulative += weights[i];
-                if (r <= cumulative)
+                // Calculate inverse-count selection weights
+                float pressure = World.Hook.FoodSelectionPressure;
+                double[] weights = new double[totalSectors];
+                double sumWeights = 0.0;
+                for (int i = 0; i < totalSectors; i++)
                 {
-                    chosenSector = i;
-                    break;
+                    double w = Math.Pow(counts[i] + 1.0, -pressure);
+                    weights[i] = w;
+                    sumWeights += w;
                 }
-            }
 
-            int chosenCol = chosenSector % m;
-            int chosenRow = chosenSector / m;
-
-            float cellW = arenaSpan / m;
-            float cellH = arenaSpan / m;
-
-            float xMin = -worldSize + chosenCol * cellW;
-            float yMin = -worldSize + chosenRow * cellH;
-
-            // Micro-positioning within the sector: select best of 3 candidate jitter positions
-            Vector2 bestCandidate = Vector2.Zero;
-            float maxMinDistance = -1f;
-
-            for (int attempt = 0; attempt < 3; attempt++)
-            {
-                float candX = xMin + (float)Random.Shared.NextDouble() * cellW;
-                float candY = yMin + (float)Random.Shared.NextDouble() * cellH;
-                Vector2 candidate = new Vector2(candX, candY);
-
-                float closestDist = float.MaxValue;
-                lock (World.Bodies)
+                // Sample a sector
+                double r = Random.Shared.NextDouble() * sumWeights;
+                int chosenSector = 0;
+                double cumulative = 0.0;
+                for (int i = 0; i < totalSectors; i++)
                 {
+                    cumulative += weights[i];
+                    if (r <= cumulative)
+                    {
+                        chosenSector = i;
+                        break;
+                    }
+                }
+
+                int chosenCol = chosenSector % m;
+                int chosenRow = chosenSector / m;
+
+                float cellW = arenaSpan / m;
+                float cellH = arenaSpan / m;
+
+                float xMin = -worldSize + chosenCol * cellW;
+                float yMin = -worldSize + chosenRow * cellH;
+
+                // Micro-positioning within the sector: select best of 3 candidate jitter positions
+                Vector2 bestCandidate = Vector2.Zero;
+                float maxMinDistance = -1f;
+
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    float candX = xMin + (float)Random.Shared.NextDouble() * cellW;
+                    float candY = yMin + (float)Random.Shared.NextDouble() * cellH;
+                    Vector2 candidate = new Vector2(candX, candY);
+
+                    float closestDist = float.MaxValue;
                     foreach (var body in World.Bodies)
                     {
                         if (body is Food && body.Exists)
@@ -95,16 +95,21 @@
                                 closestDist = d;
                         }
                     }
+
+                    if (closestDist > maxMinDistance)
+                    {
+                        maxMinDistance = closestDist;
+                        bestCandidate = candidate;
+                    }
                 }
 
-                if (closestDist > maxMinDistance)
-                {
-                    maxMinDistance = closestDist;
-                    bestCandidate = candidate;
-                }
+                return bestCandidate;
             }
-
-            return bestCandidate;
+            finally
+            {
+                if (acquiredRead)
+                    World.ExitReadLock();
+            }
         }
     }
 }

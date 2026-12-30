@@ -84,7 +84,6 @@ namespace Game.Engine.Networking
                     return;
 
                 Step();
-                ConnectionHeartbeat.Step();
 
             }, null, 0, ReportingTimerDelay);
             Disposables.Add(Heartbeat);

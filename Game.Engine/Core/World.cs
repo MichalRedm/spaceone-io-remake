@@ -63,6 +63,21 @@ namespace Game.Engine.Core
         // list of IActors in the world. Actors are things that think.
         public List<IActor> Actors = new List<IActor>();
 
+        // per-world player registry (owned by World to eliminate global lock contention)
+        internal readonly List<Player> WorldPlayers = new List<Player>();
+
+        // cached non-observer spectator count updated once per simulation tick
+        public int SpectatorCount { get; private set; }
+
+        // reader-writer lock allowing concurrent viewport snapshots between simulation ticks
+        private readonly ReaderWriterLockSlim _syncLock = new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion);
+
+        public void EnterReadLock() => _syncLock.EnterReadLock();
+        public void ExitReadLock() => _syncLock.ExitReadLock();
+        public void EnterWriteLock() => _syncLock.EnterWriteLock();
+        public void ExitWriteLock() => _syncLock.ExitWriteLock();
+        public bool IsWriteLockHeld => _syncLock.IsWriteLockHeld;
+
         // timer for world step entry
         private Timer Heartbeat = null;
 
@@ -141,7 +156,8 @@ namespace Game.Engine.Core
         /// </summary>
         public void StepAt(uint simulationTimeMs)
         {
-            lock (this.Bodies)
+            EnterWriteLock();
+            try
             {
                 Time = simulationTimeMs;
 
@@ -155,6 +171,19 @@ namespace Game.Engine.Core
 
                 // any bodies that were dirtied, need to be updated
                 UpdateDirtyBodies();
+
+                int spectators = 0;
+                for (int i = 0; i < WorldPlayers.Count; i++)
+                {
+                    var wp = WorldPlayers[i];
+                    if (wp != null && !wp.IsObserver && (wp.Connection?.IsSpectating ?? false))
+                        spectators++;
+                }
+                SpectatorCount = spectators;
+            }
+            finally
+            {
+                ExitWriteLock();
             }
         }
 
@@ -247,11 +276,15 @@ namespace Game.Engine.Core
             RTreeDynamic.BulkLoad(_dynamicBodiesBuffer);
         }
 
-        public IReadOnlyList<Body> SearchDynamic(in Envelope searchArea) => RTreeDynamic.Search(searchArea);
-        public IReadOnlyList<Body> SearchStatic(in Envelope searchArea) => RTreeStatic.Search(searchArea);
+        public IReadOnlyList<Body> SearchDynamic(in Envelope searchArea) => RTreeDynamic.Count == 0 ? Array.Empty<Body>() : RTreeDynamic.Search(searchArea);
+        public IReadOnlyList<Body> SearchStatic(in Envelope searchArea) => RTreeStatic.Count == 0 ? Array.Empty<Body>() : RTreeStatic.Search(searchArea);
 
         public IEnumerable<Body> BodiesNear(Envelope searchArea)
         {
+            if (RTreeStatic.Count == 0)
+                return SearchDynamic(in searchArea);
+            if (RTreeDynamic.Count == 0)
+                return SearchStatic(in searchArea);
             return RTreeDynamic.Search(searchArea)
                     .Concat(RTreeStatic.Search(searchArea));
         }
@@ -302,7 +335,7 @@ namespace Game.Engine.Core
                     try
                     {
                         Step();
-                        ConnectionHeartbeat.Step();
+                        ConnectionHeartbeat.Step(this);
                     }
                     finally
                     {
@@ -344,15 +377,30 @@ namespace Game.Engine.Core
                     }
                     catch (ObjectDisposedException) { }
 
-                    foreach (var player in Player.GetWorldPlayers(this).ToList())
-                        try
-                        {
-                            player.Destroy();
-                        }
-                        catch (Exception) { }
-
                     Heartbeat?.Dispose();
+                    ConnectionHeartbeat.RemoveWorld(this);
+
+                    List<Player> playersToDestroy;
+                    EnterWriteLock();
+                    try
+                    {
+                        playersToDestroy = WorldPlayers.ToList();
+                        for (int i = 0; i < playersToDestroy.Count; i++)
+                        {
+                            try
+                            {
+                                playersToDestroy[i].Destroy();
+                            }
+                            catch (Exception) { }
+                        }
+                    }
+                    finally
+                    {
+                        ExitWriteLock();
+                    }
+
                     _shutdownCts.Dispose();
+                    _syncLock.Dispose();
                 }
             disposedValue = true;
         }

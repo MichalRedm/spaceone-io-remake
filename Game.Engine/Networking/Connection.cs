@@ -89,6 +89,7 @@ namespace Game.Engine.Networking
             }
             catch (OperationCanceledException) { }
             catch (WebSocketException) { }
+            catch (ObjectDisposedException) { }
         }
 
         private Offset<Vec2> FromPositionVector(FlatBufferBuilder builder, Vector2 vector)
@@ -392,15 +393,11 @@ namespace Game.Engine.Networking
                     byte viewCooldownShoot = 0;
                     int spectatorCount = 0;
 
-                    lock (world.Bodies)
+                    world.EnterReadLock();
+                    try
                     {
                         var worldPlayers = Player.GetWorldPlayers(world);
-                        for (int i = 0; i < worldPlayers.Count; i++)
-                        {
-                            var wp = worldPlayers[i];
-                            if (wp != null && !wp.IsObserver && (wp.Connection?.IsSpectating ?? false))
-                                spectatorCount++;
-                        }
+                        spectatorCount = world.SpectatorCount;
 
                         if (activeObserverTarget != null && activeObserverTarget.Mode != ObserverMode.None)
                         {
@@ -500,13 +497,19 @@ namespace Game.Engine.Networking
                                 followBody.Position.Y + viewportHeight / 2
                             );
 
-                            var visibleBodies = world.BodiesNear(playerViewport);
+                            var dynamicBodies = world.SearchDynamic(in playerViewport);
+                            var staticBodies = world.SearchStatic(in playerViewport);
 
                             BodyCache.Update(
-                                visibleBodies,
+                                dynamicBodies,
+                                staticBodies,
                                 world.Time
                             );
                         }
+                    }
+                    finally
+                    {
+                        world.ExitReadLock();
                     }
 
                     var builder = new FlatBufferBuilder(4096);
@@ -1060,14 +1063,15 @@ namespace Game.Engine.Networking
             var builder = new FlatBufferBuilder(1);
             await SendPingAsync();
 
-            ConnectionHeartbeat.Register(this);
+            ConnectionHeartbeat.Register(world, this);
 
             using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, world.ShutdownToken);
             var connectionToken = connectionCts.Token;
 
             try
             {
-                lock (world.Bodies)
+                world.EnterWriteLock();
+                try
                 {
                     player = new Player
                     {
@@ -1076,6 +1080,10 @@ namespace Game.Engine.Networking
                         IsObserver = IsObserver
                     };
                     player.Init(world);
+                }
+                finally
+                {
+                    world.ExitWriteLock();
                 }
 
                 var updateTask = StartSynchronizing(connectionToken);
@@ -1102,7 +1110,7 @@ namespace Game.Engine.Networking
             finally
             {
                 connectionCts.Cancel();
-                ConnectionHeartbeat.Unregister(this);
+                ConnectionHeartbeat.Unregister(world, this);
                 ShutdownObserver();
 
                 if (player != null)

@@ -324,7 +324,8 @@ public sealed class PrivateWorldManager : BackgroundService
     {
         try
         {
-            lock (world.Bodies)
+            world.EnterWriteLock();
+            try
             {
                 int initialCount = world.Bodies.Count;
                 for (int i = 0; i < initialCount; i++)
@@ -342,6 +343,10 @@ public sealed class PrivateWorldManager : BackgroundService
                         actor.PendingDestruction = true;
                     }
                 }
+            }
+            finally
+            {
+                world.ExitWriteLock();
             }
         }
         catch (Exception ex)

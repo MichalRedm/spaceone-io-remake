@@ -29,6 +29,61 @@ namespace Game.Engine.Networking
                 bucket.CalculateError();
         }
 
+        public void Update(IReadOnlyList<Body> dynamicBodies, IReadOnlyList<Body> staticBodies, uint time)
+        {
+            foreach (var bucket in Groups.Values)
+                bucket.Stale = true;
+
+            foreach (var bucket in Bodies.Values)
+                bucket.Stale = true;
+
+            MarkBodiesVisible(dynamicBodies);
+            MarkBodiesVisible(staticBodies);
+
+            foreach (var bucket in Bodies.Values)
+                bucket.Project(time);
+
+            foreach (var bucket in Groups.Values)
+                bucket.CalculateError();
+        }
+
+        private void MarkBodiesVisible(IReadOnlyList<Body> bodies)
+        {
+            for (int i = 0; i < bodies.Count; i++)
+            {
+                var obj = bodies[i];
+                if (Bodies.TryGetValue(obj.ID, out var bodyBucket))
+                {
+                    bodyBucket.Stale = false;
+                    bodyBucket.BodyUpdated = obj;
+                }
+                else
+                {
+                    Bodies.Add(obj.ID, new BucketBody
+                    {
+                        BodyUpdated = obj,
+                        Stale = false
+                    });
+                }
+
+                if (obj.Group != null)
+                {
+                    if (Groups.TryGetValue(obj.Group.ID, out var groupBucket))
+                    {
+                        groupBucket.Stale = false;
+                    }
+                    else
+                    {
+                        Groups.Add(obj.Group.ID, new BucketGroup
+                        {
+                            GroupUpdated = obj.Group,
+                            Stale = false
+                        });
+                    }
+                }
+            }
+        }
+
         private static readonly Comparison<BucketBody> _bodyErrorComparer = (a, b) => b.Error.CompareTo(a.Error);
         private static readonly Comparison<BucketGroup> _groupErrorComparer = (a, b) => b.Error.CompareTo(a.Error);
 
