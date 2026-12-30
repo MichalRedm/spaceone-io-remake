@@ -243,7 +243,7 @@ public sealed class TacticalSteering
         float bestHeadingDot = -2f;
         float maxBulletStep = turnRate * 3f; // 3 server ticks (120 ms) per cruise step
 
-        Span<float> minDists = stackalloc float[MaxActiveBullets];
+        Span<float> minDistSqs = stackalloc float[MaxActiveBullets];
         Span<float> minTimes = stackalloc float[MaxActiveBullets];
         int activeCount = _activeBullets.Count;
 
@@ -268,10 +268,10 @@ public sealed class TacticalSteering
 
             float totalWallDanger = 0f;
 
-            // Track per-bullet minimum clearance across all 10 half-steps (60..600 ms).
+            // Track per-bullet minimum squared clearance across all 10 half-steps (60..600 ms).
             for (int b = 0; b < activeCount; b++)
             {
-                minDists[b] = float.MaxValue;
+                minDistSqs[b] = float.MaxValue;
                 minTimes[b] = 600f;
             }
 
@@ -288,24 +288,24 @@ public sealed class TacticalSteering
                 float tMid = step * CruiseStepMs + CruiseSubStepMs;
                 float tEnd = (step + 1) * CruiseStepMs;
 
-                if (_activeBullets.Count > 0)
+                if (activeCount > 0)
                 {
-                    for (int b = 0; b < _activeBullets.Count; b++)
+                    for (int b = 0; b < activeCount; b++)
                     {
                         var bt = _activeBullets[b];
                         Vector2 bpMid = bt.Position + bt.Velocity * tMid;
-                        float dMid = Vector2.Distance(midPos, bpMid);
-                        if (dMid < minDists[b])
+                        float dSqMid = Vector2.DistanceSquared(midPos, bpMid);
+                        if (dSqMid < minDistSqs[b])
                         {
-                            minDists[b] = dMid;
+                            minDistSqs[b] = dSqMid;
                             minTimes[b] = tMid;
                         }
 
                         Vector2 bpEnd = bt.Position + bt.Velocity * tEnd;
-                        float dEnd = Vector2.Distance(simPos, bpEnd);
-                        if (dEnd < minDists[b])
+                        float dSqEnd = Vector2.DistanceSquared(simPos, bpEnd);
+                        if (dSqEnd < minDistSqs[b])
                         {
-                            minDists[b] = dEnd;
+                            minDistSqs[b] = dSqEnd;
                             minTimes[b] = tEnd;
                         }
                     }
@@ -315,10 +315,15 @@ public sealed class TacticalSteering
                 if (step == 4) pos600 = simPos;
             }
 
-            for (int b = 0; b < _activeBullets.Count; b++)
+            for (int b = 0; b < activeCount; b++)
             {
                 float hitRad = fleetRadius + _activeBullets[b].Radius + safetyMargin;
-                float d = minDists[b];
+                float outerRad = hitRad + 45f;
+                float dSq = minDistSqs[b];
+                if (dSq >= outerRad * outerRad)
+                    continue;
+
+                float d = MathF.Sqrt(dSq);
                 float t = minTimes[b];
                 if (d < hitRad)
                 {
@@ -327,7 +332,7 @@ public sealed class TacticalSteering
                     if (t < result.SoonestThreatMs)
                         result.SoonestThreatMs = t;
                 }
-                else if (d < hitRad + 45f)
+                else
                 {
                     bulletDanger += 1.1f * (1f - (d - hitRad) / 45f) * (1.1f - t / 750f);
                 }
@@ -592,8 +597,9 @@ public sealed class TacticalSteering
                 {
                     var bt = _activeBullets[b];
                     float hitRad = postRadius + bt.Radius;
-                    if (Vector2.Distance(midPos, bt.Position + bt.Velocity * tMid) < hitRad
-                        || Vector2.Distance(simPos, bt.Position + bt.Velocity * tEnd) < hitRad)
+                    float hitRadSq = hitRad * hitRad;
+                    if (Vector2.DistanceSquared(midPos, bt.Position + bt.Velocity * tMid) < hitRadSq
+                        || Vector2.DistanceSquared(simPos, bt.Position + bt.Velocity * tEnd) < hitRadSq)
                     {
                         boostHits++;
                     }

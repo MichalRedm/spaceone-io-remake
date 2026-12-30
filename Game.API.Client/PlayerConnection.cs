@@ -24,6 +24,13 @@ namespace Game.API.Client
         private ClientWebSocket Socket = null;
         private const int PING_TIMER_MS = 1000;
         private readonly SemaphoreSlim WebsocketSendingSemaphore = new SemaphoreSlim(1, 1);
+        private readonly FlatBufferBuilder _controlBuilder = new FlatBufferBuilder(256);
+        private readonly FlatBufferBuilder _pingBuilder = new FlatBufferBuilder(64);
+        private readonly Leaderboard _leaderboardBufferA = new Leaderboard { ArenaRecord = new Leaderboard.Entry(), Entries = new List<Leaderboard.Entry>(128) };
+        private readonly Leaderboard _leaderboardBufferB = new Leaderboard { ArenaRecord = new Leaderboard.Entry(), Entries = new List<Leaderboard.Entry>(128) };
+        private bool _useLeaderboardA = true;
+        private readonly List<Leaderboard.Entry> _entryPoolA = new List<Leaderboard.Entry>(128);
+        private readonly List<Leaderboard.Entry> _entryPoolB = new List<Leaderboard.Entry>(128);
 
         public bool ControlIsBoosting { get; set; }
         public bool ControlIsShooting { get; set; }
@@ -108,71 +115,113 @@ namespace Game.API.Client
 
         private async Task SendPingAsync()
         {
-            var builder = new FlatBufferBuilder(1);
-            var ping = NetPing.CreateNetPing(builder, bandwidthThrottle: 100);
-            var q = NetQuantum.CreateNetQuantum(builder, AllMessages.NetPing, ping.Value);
-            builder.Finish(q.Value);
+            await WebsocketSendingSemaphore.WaitAsync();
+            try
+            {
+                _pingBuilder.Clear();
+                var ping = NetPing.CreateNetPing(_pingBuilder, bandwidthThrottle: 100);
+                var q = NetQuantum.CreateNetQuantum(_pingBuilder, AllMessages.NetPing, ping.Value);
+                _pingBuilder.Finish(q.Value);
 
-            await SendAsync(builder.DataBuffer, default(CancellationToken));
+                var buf = _pingBuilder.DataBuffer;
+                await Socket.SendAsync(
+                    buf.ToArraySegment(buf.Position, buf.Length - buf.Position),
+                    WebSocketMessageType.Binary,
+                    endOfMessage: true,
+                    cancellationToken: default);
+            }
+            finally
+            {
+                WebsocketSendingSemaphore.Release();
+            }
         }
 
         public async Task SendControlInputAsync()
         {
-            var builder = new FlatBufferBuilder(1);
+            await WebsocketSendingSemaphore.WaitAsync();
+            try
+            {
+                _controlBuilder.Clear();
 
-            StringOffset customOffset = new StringOffset();
+                StringOffset customOffset = new StringOffset();
 
-            if (CustomData != null)
-                customOffset = builder.CreateString(CustomData);
+                if (CustomData != null)
+                    customOffset = _controlBuilder.CreateString(CustomData);
 
-            NetControlInput.StartNetControlInput(builder);
+                NetControlInput.StartNetControlInput(_controlBuilder);
 
-            NetControlInput.AddAngle(builder, 0);
-            NetControlInput.AddBoost(builder, ControlIsBoosting);
-            NetControlInput.AddX(builder, ControlAimTarget.X);
-            NetControlInput.AddY(builder, ControlAimTarget.Y);
-            NetControlInput.AddShoot(builder, ControlIsShooting);
-            if (CustomData != null)
-                NetControlInput.AddCustomData(builder, customOffset);
+                NetControlInput.AddAngle(_controlBuilder, 0);
+                NetControlInput.AddBoost(_controlBuilder, ControlIsBoosting);
+                NetControlInput.AddX(_controlBuilder, ControlAimTarget.X);
+                NetControlInput.AddY(_controlBuilder, ControlAimTarget.Y);
+                NetControlInput.AddShoot(_controlBuilder, ControlIsShooting);
+                if (CustomData != null)
+                    NetControlInput.AddCustomData(_controlBuilder, customOffset);
 
-            var controlInput = NetControlInput.EndNetControlInput(builder);
+                var controlInput = NetControlInput.EndNetControlInput(_controlBuilder);
 
-            var q = NetQuantum.CreateNetQuantum(builder, AllMessages.NetControlInput, controlInput.Value);
-            builder.Finish(q.Value);
+                var q = NetQuantum.CreateNetQuantum(_controlBuilder, AllMessages.NetControlInput, controlInput.Value);
+                _controlBuilder.Finish(q.Value);
 
-            await SendAsync(builder.DataBuffer, default(CancellationToken));
+                var buf = _controlBuilder.DataBuffer;
+                await Socket.SendAsync(
+                    buf.ToArraySegment(buf.Position, buf.Length - buf.Position),
+                    WebSocketMessageType.Binary,
+                    endOfMessage: true,
+                    cancellationToken: default);
+            }
+            finally
+            {
+                WebsocketSendingSemaphore.Release();
+            }
         }
 
-        private Leaderboard.Entry EntryFromNetEntry(NetLeaderboardEntry? entry)
+        private static void PopulateEntryFromNetEntry(Leaderboard.Entry target, NetLeaderboardEntry? entry)
         {
-            return entry != null
-                ? new Leaderboard.Entry
-                {
-                    Color = entry?.Color,
-                    FleetID = entry?.FleetID ?? 0,
-                    ModeData = entry?.ModeData != null ? JsonConvert.DeserializeObject(entry?.ModeData) : null,
-                    Name = entry?.Name,
-                    Position = new Vector2(entry?.Position?.X ?? 0, entry?.Position?.Y ?? 0),
-                    Score = entry?.Score ?? 0,
-                    Token = (entry?.Token ?? false).ToString()
-                }
-                : null;
+            if (!entry.HasValue)
+                return;
+
+            var e = entry.Value;
+            target.Color = e.Color;
+            target.FleetID = e.FleetID;
+            target.ModeData = e.ModeData != null ? JsonConvert.DeserializeObject(e.ModeData) : null;
+            target.Name = e.Name;
+            var pos = e.Position;
+            target.Position = pos.HasValue ? new Vector2(pos.Value.X, pos.Value.Y) : Vector2.Zero;
+            target.Score = e.Score;
+            target.Token = e.Token ? bool.TrueString : bool.FalseString;
         }
 
         private async Task HandleNetLeaderboard(NetLeaderboard netLeaderboard)
         {
-            var entryCount = netLeaderboard.EntriesLength;
-            var leaderboard = new Leaderboard
+            var leaderboard = _useLeaderboardA ? _leaderboardBufferA : _leaderboardBufferB;
+            var pool = _useLeaderboardA ? _entryPoolA : _entryPoolB;
+            _useLeaderboardA = !_useLeaderboardA;
+
+            var record = netLeaderboard.Record;
+            if (record.HasValue)
             {
-                ArenaRecord = EntryFromNetEntry(netLeaderboard.Record),
-                Entries = new List<Leaderboard.Entry>()
-            };
+                leaderboard.ArenaRecord ??= new Leaderboard.Entry();
+                PopulateEntryFromNetEntry(leaderboard.ArenaRecord, record);
+            }
+            else
+            {
+                leaderboard.ArenaRecord = null;
+            }
+
+            var entryCount = netLeaderboard.EntriesLength;
+            leaderboard.Entries.Clear();
+            while (pool.Count < entryCount)
+                pool.Add(new Leaderboard.Entry());
 
             for (var i = 0; i < entryCount; i++)
-                leaderboard.Entries.Add(EntryFromNetEntry(netLeaderboard.Entries(i)));
+            {
+                var target = pool[i];
+                PopulateEntryFromNetEntry(target, netLeaderboard.Entries(i));
+                leaderboard.Entries.Add(target);
+            }
 
             leaderboard.Type = netLeaderboard.Type;
-
             Leaderboard = leaderboard;
 
             if (OnLeaderboard != null)
@@ -181,65 +230,63 @@ namespace Game.API.Client
 
         private async Task HandleNetWorldView(NetWorldView netWorldView)
         {
-            var updates = new List<Body>();
+            int deletesLen = netWorldView.DeletesLength;
+            for (int i = 0; i < deletesLen; i++)
+                Cache.RemoveBody(netWorldView.Deletes(i));
 
-            for (int i = 0; i < netWorldView.UpdatesLength; i++)
+            int updatesLen = netWorldView.UpdatesLength;
+            for (int i = 0; i < updatesLen; i++)
             {
                 var netBodyNullable = netWorldView.Updates(i);
                 if (netBodyNullable.HasValue)
                 {
                     var netBody = netBodyNullable.Value;
+                    var origPos = netBody.OriginalPosition;
+                    var vel = netBody.Velocity;
 
-                    updates.Add(new Body
-                    {
-                        ID = netBody.Id,
-                        DefinitionTime = netBody.DefinitionTime,
-                        OriginalPosition = FromNetVector(netBody.OriginalPosition),
-                        Momentum = FromNetVectorVelocity(netBody.Velocity),
-
-                        OriginalAngle = netBody.OriginalAngle,
-                        AngularVelocity = netBody.AngularVelocity,
-
-                        Size = netBody.Size,
-                        Sprite = (Sprites)netBody.Sprite,
-
-                        GroupID = netBody.Group
-                    });
+                    Cache.UpsertBody(
+                        netBody.Id,
+                        netBody.DefinitionTime,
+                        new Vector2(origPos.X, origPos.Y),
+                        new Vector2(vel.X, vel.Y),
+                        netBody.OriginalAngle,
+                        netBody.AngularVelocity,
+                        netBody.Size,
+                        (Sprites)netBody.Sprite,
+                        netBody.Group);
                 }
             }
 
-            var deletes = new List<uint>();
-            for (int i = 0; i < netWorldView.DeletesLength; i++)
-                deletes.Add(netWorldView.Deletes(i));
+            int groupDeletesLen = netWorldView.GroupDeletesLength;
+            for (int i = 0; i < groupDeletesLen; i++)
+                Cache.RemoveGroup(netWorldView.GroupDeletes(i));
 
-            var groupDeletes = new List<uint>();
-            for (int i = 0; i < netWorldView.GroupDeletesLength; i++)
-                groupDeletes.Add(netWorldView.GroupDeletes(i));
-
-            var groups = new List<Group>();
-            for (int i = 0; i < netWorldView.GroupsLength; i++)
+            int groupsLen = netWorldView.GroupsLength;
+            for (int i = 0; i < groupsLen; i++)
             {
                 var netGroupNullable = netWorldView.Groups(i);
                 if (netGroupNullable.HasValue)
                 {
                     var group = netGroupNullable.Value;
-
-                    groups.Add(new Group
-                    {
-                        ID = group.Group,
-                        Caption = group.Caption,
-                        Type = (GroupTypes)group.Type,
-                        ZIndex = group.Zindex,
-                        Owner = group.Owner,
-                        Color = group.Color,
-                        CustomData = group.CustomData
-                    });
+                    Cache.UpsertGroup(
+                        group.Group,
+                        group.Caption,
+                        (GroupTypes)group.Type,
+                        group.Zindex,
+                        group.Owner,
+                        group.Color,
+                        group.CustomData);
                 }
             }
 
-            Cache.Update(updates, deletes, groups, groupDeletes, netWorldView.Time);
+            Cache.ProjectAll(netWorldView.Time);
 
-            Position = FromNetVector(netWorldView.Camera.Value.OriginalPosition);
+            var cam = netWorldView.Camera;
+            if (cam.HasValue)
+            {
+                var camPos = cam.Value.OriginalPosition;
+                Position = new Vector2(camPos.X, camPos.Y);
+            }
 
             IsAlive = netWorldView.IsAlive;
             FleetID = netWorldView.FleetID;
@@ -319,12 +366,10 @@ namespace Game.API.Client
 
         private async Task SendAsync(ByteBuffer byteBuffer, CancellationToken cancellationToken = default(CancellationToken))
         {
-            var buffer = byteBuffer.ToSizedArray();
+            var buffer = byteBuffer.ToArraySegment(byteBuffer.Position, byteBuffer.Length - byteBuffer.Position);
             await WebsocketSendingSemaphore.WaitAsync();
             try
             {
-                var start = DateTime.Now;
-
                 await Socket.SendAsync(
                     buffer,
                     WebSocketMessageType.Binary,
@@ -385,42 +430,58 @@ namespace Game.API.Client
 
         private async Task<bool> StartReadAsync(Func<NetQuantum, Task> onReceive, CancellationToken cancellationToken = default(CancellationToken))
         {
+            MemoryStream multiFrameStream = null;
             try
             {
-                var buffer = new byte[1024 * 4];
-                WebSocketReceiveResult result = new WebSocketReceiveResult(0, WebSocketMessageType.Binary, false);
+                var buffer = new byte[1024 * 16];
+                var bufferSegment = new ArraySegment<byte>(buffer);
+                var singleFrameBuf = new ByteBuffer(buffer);
+                const int maxlength = 1024 * 1024 * 1;
 
-                while (!result.CloseStatus.HasValue && Socket.State == WebSocketState.Open)
+                while (Socket.State == WebSocketState.Open)
                 {
                     if (SimulateReceiveLatency > 0)
                         await Task.Delay(SimulateReceiveLatency);
 
-                    int maxlength = 1024 * 1024 * 1;
-                    using (var ms = new MemoryStream())
+                    var result = await Socket.ReceiveAsync(bufferSegment, cancellationToken);
+
+                    if (result.MessageType == WebSocketMessageType.Close)
                     {
-                        while (!result.EndOfMessage && !Socket.CloseStatus.HasValue && ms.Length < maxlength)
-                        {
-                            result = await Socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken);
-                            ms.Write(buffer, 0, result.Count);
-                        }
+                        await Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Normal closure", cancellationToken);
+                        break;
+                    }
 
-                        if (result.MessageType == WebSocketMessageType.Close)
-                        {
-                            await Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Normal closure", cancellationToken);
-                        }
+                    if (result.CloseStatus.HasValue)
+                        break;
 
-                        if (!result.CloseStatus.HasValue)
+                    if (result.EndOfMessage)
+                    {
+                        singleFrameBuf.Reset();
+                        var quantum = NetQuantum.GetRootAsNetQuantum(singleFrameBuf);
+                        await onReceive(quantum);
+                    }
+                    else
+                    {
+                        multiFrameStream ??= new MemoryStream();
+                        multiFrameStream.SetLength(0);
+                        multiFrameStream.Write(buffer, 0, result.Count);
+
+                        while (!result.EndOfMessage && !Socket.CloseStatus.HasValue && multiFrameStream.Length < maxlength)
                         {
-                            if (result.EndOfMessage)
+                            result = await Socket.ReceiveAsync(bufferSegment, cancellationToken);
+                            if (result.MessageType == WebSocketMessageType.Close)
                             {
-                                var bytes = ms.GetBuffer();
-                                var dataBuffer = new ByteBuffer(bytes);
-                                var quantum = NetQuantum.GetRootAsNetQuantum(dataBuffer);
-
-                                await onReceive(quantum);
-
-                                result = new WebSocketReceiveResult(0, WebSocketMessageType.Text, false);
+                                await Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Normal closure", cancellationToken);
+                                return true;
                             }
+                            multiFrameStream.Write(buffer, 0, result.Count);
+                        }
+
+                        if (!result.CloseStatus.HasValue && result.EndOfMessage)
+                        {
+                            var dataBuffer = new ByteBuffer(multiFrameStream.GetBuffer());
+                            var quantum = NetQuantum.GetRootAsNetQuantum(dataBuffer);
+                            await onReceive(quantum);
                         }
                     }
                 }
@@ -430,6 +491,10 @@ namespace Game.API.Client
             catch (Exception)
             {
                 throw;
+            }
+            finally
+            {
+                multiFrameStream?.Dispose();
             }
         }
 
