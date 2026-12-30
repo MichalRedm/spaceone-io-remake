@@ -6,7 +6,7 @@ namespace Game.Util.Commands
     using System;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Net;
+    using System.Net.Http;
     using System.Numerics;
     using System.Threading.Tasks;
     using TiledSharp;
@@ -63,6 +63,8 @@ namespace Game.Util.Commands
         [Command("hook")]
         class Hook : CommandBase
         {
+            private static readonly HttpClient _httpClient = new();
+
             [Argument(0)]
             public string World { get; set; }
 
@@ -78,8 +80,7 @@ namespace Game.Util.Commands
             protected async override Task ExecuteAsync()
             {
                 if (Url != null)
-                    using (WebClient cln = new WebClient())
-                        HookJSON = await cln.DownloadStringTaskAsync(Url);
+                    HookJSON = await _httpClient.GetStringAsync(Url);
 
                 var hook = JsonConvert.DeserializeObject(HookJSON ?? System.IO.File.ReadAllText(File));
                 hook = await API.World.PostHookAsync(hook, World);
@@ -121,15 +122,15 @@ namespace Game.Util.Commands
                 var spawnLocation =
                     map.ObjectGroups.SelectMany(g => g.Objects)
                         .Where(o => o.Type == "SpawnPoint")
-                        .Select(p => new Vector2((float)p.X, (float)p.Y))
+                        .Select(p => (Vector2?)new Vector2((float)p.X, (float)p.Y))
                         .FirstOrDefault();
 
                 var mapOffset = new Vector2(-(map.Width * Size) / 2, -(map.Height * Size) / 2);
 
-                if (spawnLocation != null)
+                if (spawnLocation.HasValue)
                     await API.World.PostHookAsync(new
                     {
-                        SpawnLocation = spawnLocation / map.TileWidth * Size + mapOffset
+                        SpawnLocation = spawnLocation.Value / map.TileWidth * Size + mapOffset
                     }, WorldKey);
 
                 if (groundLayer != null)

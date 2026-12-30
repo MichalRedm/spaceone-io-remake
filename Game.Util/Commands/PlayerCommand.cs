@@ -10,7 +10,7 @@ namespace Game.Util.Commands
     using System;
     using System.Collections.Generic;
     using System.IO;
-    using System.Net;
+    using System.Net.Http;
     using System.Numerics;
     using System.Threading.Tasks;
 
@@ -21,6 +21,8 @@ namespace Game.Util.Commands
         [Command("robots")]
         class Robots : CommandBase
         {
+            private static readonly HttpClient _httpClient = new();
+
             [Option]
             public string World { get; set; } = null;
 
@@ -102,8 +104,7 @@ namespace Game.Util.Commands
                         text = System.IO.File.ReadAllText(Path.GetFullPath(File));
 
                     if (Url != null)
-                        using (var webClient = new WebClient())
-                            text = await webClient.DownloadStringTaskAsync(Url);
+                        text = await _httpClient.GetStringAsync(Url);
 
                     config = JsonConvert.DeserializeObject<ConfigurableContextBotConfig>(text);
                     if (config.RobotType != null)

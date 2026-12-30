@@ -376,7 +376,7 @@ namespace Game.Engine.Crypto
             // correcponding private key
             PrivateKeyInfo info = PrivateKeyInfoFactory.CreatePrivateKeyInfo(key.KeyPair.Private);
 
-            var x509 = new System.Security.Cryptography.X509Certificates.X509Certificate2(
+            using var x509 = new System.Security.Cryptography.X509Certificates.X509Certificate2(
                     certificate.GetEncoded());
 
 #pragma warning disable CS0618 // Type or member is obsolete
@@ -392,8 +392,8 @@ namespace Game.Engine.Crypto
                 rsa.Modulus, rsa.PublicExponent, rsa.PrivateExponent,
                 rsa.Prime1, rsa.Prime2, rsa.Exponent1, rsa.Exponent2, rsa.Coefficient);
 
-            x509.PrivateKey = DotNetUtilities.ToRSA(rsaparams);
-            return x509;
+            using var rsaKey = DotNetUtilities.ToRSA(rsaparams);
+            return System.Security.Cryptography.X509Certificates.RSACertificateExtensions.CopyWithPrivateKey(x509, rsaKey);
         }
 
         public static BcCertificate ImportCertificate(EncodingFormat fmt, Stream source)

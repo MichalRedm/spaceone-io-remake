@@ -3,11 +3,13 @@ namespace Game.Robots
     using Newtonsoft.Json;
     using System;
     using System.IO;
-    using System.Net;
+    using System.Net.Http;
     using System.Threading.Tasks;
 
     public static class UriTools
     {
+        private static readonly HttpClient _httpClient = new();
+
         public static async Task<T> LoadAsync<T>(string uri)
         {
             var text = await LoadStringAsync(uri);
@@ -29,8 +31,7 @@ namespace Game.Robots
             if (uri.Scheme == "file")
                 retVal = await File.ReadAllTextAsync(uri.LocalPath);
             else
-                using (var client = new WebClient())
-                    retVal = await client.DownloadStringTaskAsync(uri);
+                retVal = await _httpClient.GetStringAsync(uri);
 
             return retVal;
         }

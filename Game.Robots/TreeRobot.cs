@@ -11,7 +11,6 @@ namespace Game.Robots
     using System.Threading.Tasks;
     using System.Numerics;
     using Game.Robots.Models;
-    using System.Threading.Tasks;
     public class TreeRobot : ContextRobot
     {
 
@@ -146,8 +145,6 @@ namespace Game.Robots
                 }
                 var searchPaths = new List<TreeState> { baseS };
                 var newSearchPaths = new List<TreeState>();
-
-                var searched = 0;
 
                 for (var i = 0; i < this.Depth; i++)
                 {

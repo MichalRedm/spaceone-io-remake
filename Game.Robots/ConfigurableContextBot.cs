@@ -5,13 +5,14 @@ namespace Game.Robots
     using Newtonsoft.Json.Linq;
     using System;
     using System.IO;
-    using System.Net;
+    using System.Net.Http;
     using System.Threading;
     using System.Threading.Tasks;
     using static Game.Robots.ConfigurableContextBotConfig;
 
     public class ConfigurableContextBot : ContextRobot
     {
+        private static readonly HttpClient _httpClient = new();
         protected FileSystemWatcher Watcher;
 
         public string ConfigurationFileName { get; set; } = null;
@@ -74,8 +75,11 @@ namespace Game.Robots
 
                 if (ConfigurationFileUrl != null)
                 {
-                    using (var webClient = new WebClient())
-                        text = webClient.DownloadString(ConfigurationFileUrl);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, ConfigurationFileUrl);
+                    using var response = _httpClient.Send(request);
+                    response.EnsureSuccessStatusCode();
+                    using var reader = new StreamReader(response.Content.ReadAsStream());
+                    text = reader.ReadToEnd();
                 }
 
                 var config = JsonConvert.DeserializeObject<ConfigurableContextBotConfig>(text);
