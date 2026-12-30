@@ -1,0 +1,30 @@
+# Git & IDE metadata
+.git
+.github
+.gitignore
+.gitattributes
+.cursorrules
+.vscode
+.vs
+.agents
+.playwright-cli
+
+# Build outputs & dependencies
+**/bin
+**/obj
+**/node_modules
+**/dist
+**/__pycache__
+**/.venv
+**/.pytest_cache
+wwwroot/dist
+
+# Non-runtime project assets & archives
+reference
+analysis
+recordings
+tools
+Samples
+scripts
+docs
+*.md
