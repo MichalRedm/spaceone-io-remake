@@ -21,7 +21,7 @@ COPY Game.Util/Game.Util.csproj Game.Util/
 COPY PKISharp.SimplePKI/PKISharp.SimplePKI.csproj PKISharp.SimplePKI/
 COPY Game.Engine/Game.Engine.csproj Game.Engine/
 
-RUN dotnet restore Game.Engine/Game.Engine.csproj
+RUN dotnet restore Game.Engine/Game.Engine.csproj --source https://api.nuget.org/v3/index.json
 
 COPY Game.API.Common/ Game.API.Common/
 COPY Game.API.Client/ Game.API.Client/
@@ -31,7 +31,7 @@ COPY Game.Util/ Game.Util/
 COPY PKISharp.SimplePKI/ PKISharp.SimplePKI/
 COPY Game.Engine/ Game.Engine/
 
-RUN dotnet publish Game.Engine/Game.Engine.csproj -c Release -o /app/publish --no-restore
+RUN dotnet publish Game.Engine/Game.Engine.csproj -c Release -o /app/publish --no-restore -p:ErrorOnDuplicatePublishOutputFiles=false
 
 # Stage 3: Minimal runtime image
 FROM mcr.microsoft.com/dotnet/aspnet:7.0 AS runtime

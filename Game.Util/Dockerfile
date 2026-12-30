@@ -9,7 +9,7 @@ COPY Game.Engine.Networking.FlatBuffers/Game.Engine.Networking.FlatBuffers.cspro
 COPY Game.Robots/Game.Robots.csproj Game.Robots/
 COPY Game.Util/Game.Util.csproj Game.Util/
 
-RUN dotnet restore Game.Util/Game.Util.csproj
+RUN dotnet restore Game.Util/Game.Util.csproj --source https://api.nuget.org/v3/index.json
 
 COPY Game.API.Common/ Game.API.Common/
 COPY Game.API.Client/ Game.API.Client/
