@@ -1023,7 +1023,37 @@ namespace Game.Engine.Networking
             var observerParam = httpContext.Request.Query["observer"].FirstOrDefault();
             IsObserver = observerParam == "1" || string.Equals(observerParam, "true", StringComparison.OrdinalIgnoreCase);
 
-            world = Worlds.Find(worldRequest);
+            bool isExplicitPrivateRequest = !string.IsNullOrWhiteSpace(worldRequest)
+                && (worldRequest.StartsWith("private:", StringComparison.OrdinalIgnoreCase)
+                    || worldRequest.StartsWith("p:", StringComparison.OrdinalIgnoreCase));
+
+            if (isExplicitPrivateRequest)
+            {
+                world = Worlds.FindExact(worldRequest);
+                if (world == null)
+                {
+                    this.Logger.LogInformation($"Rejected connection to missing/expired private world '{worldRequest}'");
+                    if (Socket.State == WebSocketState.Open)
+                    {
+                        try
+                        {
+                            await Socket.CloseOutputAsync(
+                                WebSocketCloseStatus.PolicyViolation,
+                                "Private arena not found or expired",
+                                CancellationToken.None);
+                        }
+                        catch (Exception ex)
+                        {
+                            this.Logger.LogDebug(ex, "Non-critical error closing socket for expired private world.");
+                        }
+                    }
+                    return;
+                }
+            }
+            else
+            {
+                world = Worlds.Find(worldRequest);
+            }
 
             this.Logger.LogInformation($"New Connection: '{worldRequest}' resolved to world '{world?.Hook?.Name}' (WorldKey: '{world?.WorldKey}', ArenaID: '{world?.ArenaID}', Observer: {IsObserver})");
 
@@ -1032,7 +1062,7 @@ namespace Game.Engine.Networking
 
             ConnectionHeartbeat.Register(this);
 
-            using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, world.ShutdownToken);
             var connectionToken = connectionCts.Token;
 
             try
@@ -1053,6 +1083,21 @@ namespace Game.Engine.Networking
 
                 await Task.WhenAny(updateTask, readTask);
                 connectionCts.Cancel();
+
+                if (world.ShutdownToken.IsCancellationRequested && Socket.State == WebSocketState.Open)
+                {
+                    try
+                    {
+                        await Socket.CloseOutputAsync(
+                            WebSocketCloseStatus.NormalClosure,
+                            "Private arena closed",
+                            CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        this.Logger.LogDebug(ex, "Non-critical error closing socket on private world shutdown.");
+                    }
+                }
             }
             finally
             {

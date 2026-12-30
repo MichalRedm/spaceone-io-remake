@@ -19,6 +19,10 @@ namespace Game.Engine.Core
         public string GameID { get; set; }
         public string ArenaID { get; set; }
         public bool IsPrivate { get; set; } = false;
+        public PrivateWorldMetadata PrivateMetadata { get; set; } = null;
+
+        private readonly CancellationTokenSource _shutdownCts = new CancellationTokenSource();
+        public CancellationToken ShutdownToken => _shutdownCts.Token;
 
         public string GameMode
         {
@@ -334,6 +338,12 @@ namespace Game.Engine.Core
                 if (disposing)
                 {
 
+                    try
+                    {
+                        _shutdownCts.Cancel();
+                    }
+                    catch (ObjectDisposedException) { }
+
                     foreach (var player in Player.GetWorldPlayers(this).ToList())
                         try
                         {
@@ -342,6 +352,7 @@ namespace Game.Engine.Core
                         catch (Exception) { }
 
                     Heartbeat?.Dispose();
+                    _shutdownCts.Dispose();
                 }
             disposedValue = true;
         }

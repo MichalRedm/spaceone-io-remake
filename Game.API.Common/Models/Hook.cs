@@ -14,6 +14,7 @@ namespace Game.API.Common.Models
                     WorldSize = 1500, // restored default
                     WorldResizeEnabled = false,
                     WorldSizeBasic = 1500,
+                    WorldSizeMax = 0,
                     WorldSizeDeltaPerPlayer = 400,
                     WorldResizeSpeed = 5,
                     WorldMinPlayersToResize = 4,
@@ -221,6 +222,7 @@ namespace Game.API.Common.Models
         public bool WorldResizeEnabled { get; set; }
         public int WorldResizeSpeed { get; set; }
         public int WorldSizeBasic { get; set; }
+        public int WorldSizeMax { get; set; } = 0;
         public int WorldSizeDeltaPerPlayer { get; set; }
         public int WorldMinPlayersToResize { get; set; }
         

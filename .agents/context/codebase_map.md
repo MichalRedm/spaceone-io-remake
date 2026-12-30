@@ -20,7 +20,12 @@ Authoritative fixed-rate game simulation loop, entity lifecycle, and determinist
 
 | File Path | Key Classes / Types | Responsibilities & Invariants |
 | :--- | :--- | :--- |
-| `Game.Engine/Core/World.cs` | `World` | Master simulation room; runs `Step()` / deterministic `StepAt(uint simulationTimeMs)` (optional `enableStepTimer = true`); manages `RBush<Body>` spatial trees (`RTreeDynamic`, `RTreeStatic`), player registrations, game mode detection (`GameMode`), and actor lifecycle. |
+| `Game.Engine/Core/World.cs` | `World` | Master simulation room; runs `Step()` / deterministic `StepAt(uint simulationTimeMs)` (optional `enableStepTimer = true`); manages `RBush<Body>` spatial trees (`RTreeDynamic`, `RTreeStatic`), player registrations, game mode detection (`GameMode`), private world metadata/shutdown token, and actor lifecycle. |
+| `Game.Engine/Core/Worlds.cs` | `Worlds` | Thread-safe `ConcurrentDictionary<string, World>` registry for public and private worlds with exact, mode, and `ArenaID` lookup helpers. |
+| `Game.Engine/Core/PrivateWorldMetadata.cs` | `PrivateWorldMetadata` | Thread-safe owner token hash verification, occupancy tracking, and dual max-lifetime/idle expiration state for private worlds. |
+| `Game.Engine/Core/PrivateWorldCreateRequest.cs` | `PrivateWorldCreateRequest` | Strict client DTO for private world creation (`Mode`, `Size`, `DurationMinutes`, `Bots`, `Name`). |
+| `Game.Engine/Core/PrivateWorldCreateResult.cs` | `PrivateWorldCreateResult` | Outcome contract returned by `PrivateWorldManager.TryCreate`, including optional `NextSlotInSeconds` capacity hint. |
+| `Game.Engine/Core/PrivateWorldManager.cs` | `PrivateWorldManager` | Hosted background service enforcing global/per-IP limits, cooldowns, owner-authorized deletion, and 5s `PeriodicTimer` TTL sweeping for private worlds. |
 | `Game.Engine/Simulation/PhysicsSimContracts.cs` | `SimBatchRequest`, `SimScenarioRequest`, `SimBatchResult`, `SimTickSnapshot`, `SimShipSnapshot` | Typed JSON DTO contracts for headless deterministic physics simulation via `--physics-sim`. |
 | `Game.Engine/Simulation/PhysicsSimRunner.cs` | `PhysicsSimRunner` | Executes timer-less `World.StepAt` scenarios (`--physics-sim`), dumps canonical `Hook.Default` JSON (`--dump-default-hook`), and optionally emits replayable `.s1rec` v1 archives. |
 | `Game.Engine/Core/Body.cs` | `Body` : `ISpatialData` | Fundamental physics entity; position (`Position`), momentum (`Momentum`), angle, angular velocity, size, sprite ID, dirty-tracking (`IsDirty`), and spatial bounding box (`Envelope`). |
@@ -116,6 +121,7 @@ Pixi.js WebGL client application.
 | `Game.Engine/wwwroot/src/ui/minimap.ts` | `Minimap` | Radar minimap rendering (friendly fleets, flags, bases, world bounds). |
 | `Game.Engine/wwwroot/src/ui/controls.ts` | `Controls` | Mouse and keyboard input aggregator (thrust, boost, aim angle, fire). |
 | `Game.Engine/wwwroot/src/ui/settings.ts` | `Settings`, `DEFAULT_SETTINGS`, `sanitizeSettings` | `localStorage` (`spaceone_settings`) preferences, top-right graphics/audio bar, and live modal synchronization. |
+| `Game.Engine/wwwroot/src/ui/privateWorld.ts` | `initPrivateWorld`, `openCreateWorldModal`, `deleteOwnedPrivateWorld`, `formatCountdown` | Temporary private world creation modal, `localStorage` owner token persistence, invite link clipboard helper, and countdown formatting. |
 | `Game.Engine/wwwroot/src/ui/toast.ts` | `showConnectionErrorToast`, `dismissToast` | Toast notification manager matching original Spaceone.io error toast fidelity. |
 | `Game.Engine/wwwroot/src/data/changelog.json` | Captain's Log data | Curated reverse-chronological player-facing changelog archive (entries `<= 2018-11-12` immutable). |
 | `Game.Engine/wwwroot/src/models/changelog.ts` | `ChangelogEntry`, `formatChangelogDate` | TypeScript interface and UTC display date formatter for Captain's Log entries. |

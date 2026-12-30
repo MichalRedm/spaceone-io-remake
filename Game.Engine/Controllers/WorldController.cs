@@ -9,9 +9,11 @@ namespace Game.Engine.Controllers
     using Microsoft.AspNetCore.Cors;
     using Microsoft.AspNetCore.Mvc;
     using Newtonsoft.Json;
+    using System;
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Net;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -20,12 +22,112 @@ namespace Game.Engine.Controllers
     {
         private readonly RegistryClient RegistryClient;
         private readonly GameConfiguration GameConfiguration;
+        private readonly PrivateWorldManager PrivateWorldManager;
 
         public WorldController(ISecurityContext securityContext,
-            RegistryClient registryClient, GameConfiguration gameConfiguration) : base(securityContext)
+            RegistryClient registryClient, GameConfiguration gameConfiguration,
+            PrivateWorldManager privateWorldManager) : base(securityContext)
         {
             this.RegistryClient = registryClient;
             this.GameConfiguration = gameConfiguration;
+            this.PrivateWorldManager = privateWorldManager;
+        }
+
+        [AllowAnonymous, HttpPost, Route("private"), EnableCors("AllowAllOrigins")]
+        public object CreatePrivate([FromBody] PrivateWorldCreateRequest request)
+        {
+            string clientIp = ResolveClientIp();
+            var result = PrivateWorldManager.TryCreate(request, clientIp);
+
+            if (!result.Success)
+            {
+                ExceptionlessStatusCode = result.StatusCode;
+                return new
+                {
+                    error = result.Error,
+                    nextSlotInSeconds = result.NextSlotInSeconds
+                };
+            }
+
+            var w = result.World;
+            var nowUtc = DateTimeOffset.UtcNow;
+            var meta = w.PrivateMetadata;
+
+            return new
+            {
+                world = $"{Request.Host}/{w.WorldKey}",
+                server = Request.Host.ToString(),
+                players = w.AdvertisedPlayerCount,
+                name = w.Hook.Name,
+                description = w.Hook.Description,
+                allowedColors = w.Hook.AllowedColors,
+                instructions = w.Hook.Instructions,
+                arenaID = w.ArenaID,
+                arenaKey = w.ArenaID,
+                worldKey = w.WorldKey,
+                gameMode = w.GameMode,
+                isPrivate = true,
+                ownerToken = result.OwnerToken,
+                invitePath = $"#private:{w.ArenaID}",
+                remainingSeconds = meta?.GetRemainingSeconds(nowUtc),
+                emptyRemainingSeconds = meta?.GetEmptyRemainingSeconds(nowUtc),
+                isEmpty = meta?.IsEmpty ?? true,
+                idleTimeoutSeconds = meta?.IdleTimeoutSeconds,
+                maxDurationMinutes = meta?.MaxDurationMinutes
+            };
+        }
+
+        [AllowAnonymous, HttpDelete, Route("private/{arenaId}"), EnableCors("AllowAllOrigins")]
+        public object DeletePrivate(string arenaId)
+        {
+            string ownerToken = Request.Headers["X-Owner-Token"].FirstOrDefault();
+            var (success, statusCode, error) = PrivateWorldManager.TryDelete(arenaId, ownerToken);
+
+            if (!success)
+            {
+                ExceptionlessStatusCode = statusCode;
+                return new { error };
+            }
+
+            return new { deleted = true, arenaID = arenaId };
+        }
+
+        private string ResolveClientIp()
+        {
+            string forwarded = Request.Headers["X-Forwarded-For"].FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(forwarded))
+            {
+                string first = forwarded.Split(',')[0].Trim();
+                if (!string.IsNullOrWhiteSpace(first))
+                    return first;
+            }
+
+            return Request.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        }
+
+        private object SerializeLocalWorld(World target, DateTimeOffset nowUtc)
+        {
+            var meta = target.IsPrivate ? target.PrivateMetadata : null;
+            return new
+            {
+                world = $"{Request.Host}/{target.WorldKey}",
+                server = Request.Host.ToString(),
+                players = target.AdvertisedPlayerCount,
+                name = GameConfiguration.RegistryEnabled ? "Local: " + target.Hook.Name : target.Hook.Name,
+                description = target.Hook.Description,
+                allowedColors = target.Hook.AllowedColors,
+                instructions = target.Hook.Instructions,
+                arenaID = target.ArenaID,
+                arenaKey = target.ArenaID,
+                worldKey = target.WorldKey,
+                gameMode = target.GameMode,
+                isPrivate = target.IsPrivate,
+                remainingSeconds = meta?.GetRemainingSeconds(nowUtc),
+                emptyRemainingSeconds = meta?.GetEmptyRemainingSeconds(nowUtc),
+                isEmpty = meta?.IsEmpty,
+                idleTimeoutSeconds = meta?.IdleTimeoutSeconds,
+                maxDurationMinutes = meta?.MaxDurationMinutes
+            };
         }
 
         [HttpPut]
@@ -103,7 +205,7 @@ namespace Game.Engine.Controllers
 
         [AllowAnonymous, HttpGet, Route("all"), EnableCors("AllowAllOrigins")]
         [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
-        public async Task<IEnumerable<object>> GetWorlds(string worldName = null, bool allWorlds = false)
+        public async Task<IEnumerable<object>> GetWorlds(string worldName = null, bool allWorlds = false, string includePrivate = null)
         {
             var worlds = new List<object>();
 
@@ -156,58 +258,37 @@ namespace Game.Engine.Controllers
             if (Request.HttpContext.Connection.LocalIpAddress.Equals(Request.HttpContext.Connection.RemoteIpAddress)
                 || !GameConfiguration.RegistryEnabled)
             {
+                var nowUtc = DateTimeOffset.UtcNow;
+
                 // If a specific worldName or arenaID was requested (e.g. joining via private link)
                 if (!string.IsNullOrWhiteSpace(worldName))
                 {
                     var target = Worlds.FindExact(worldName) ?? Worlds.FindByArenaID(worldName);
                     if (target != null)
                     {
-                        var name = target.Hook.Name;
-                        var description = target.Hook.Description;
-
-                        worlds.Add(new
-                        {
-                            world = $"{Request.Host}/{target.WorldKey}",
-                            server = Request.Host.ToString(),
-                            players = target.AdvertisedPlayerCount,
-                            name = GameConfiguration.RegistryEnabled ? "Local: " + name : name,
-                            description,
-                            allowedColors = target.Hook.AllowedColors,
-                            instructions = target.Hook.Instructions,
-                            arenaID = target.ArenaID,
-                            arenaKey = target.ArenaID,
-                            worldKey = target.WorldKey,
-                            gameMode = target.GameMode,
-                            isPrivate = target.IsPrivate
-                        });
+                        worlds.Add(SerializeLocalWorld(target, nowUtc));
                         return worlds;
+                    }
+                }
+
+                // Optionally include up to 2 caller-specified private arenas (owned and/or currently joined)
+                if (!string.IsNullOrWhiteSpace(includePrivate))
+                {
+                    var includedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var rawId in includePrivate.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(2))
+                    {
+                        var privateTarget = Worlds.FindByArenaID(rawId) ?? Worlds.FindExact(rawId);
+                        if (privateTarget != null && privateTarget.IsPrivate && includedIds.Add(privateTarget.WorldKey))
+                        {
+                            worlds.Add(SerializeLocalWorld(privateTarget, nowUtc));
+                        }
                     }
                 }
 
                 worlds.AddRange(Worlds.AllWorlds
                         .Where(w => allWorlds || (!w.Value.Hook.Hidden && !w.Value.IsPrivate))
                         .OrderBy(w => w.Value.Hook.Weight)
-                        .Select(s =>
-                        {
-                            var name = s.Value.Hook.Name;
-                            var description = s.Value.Hook.Description;
-
-                            return new
-                            {
-                                world = $"{Request.Host}/{s.Value.WorldKey}",
-                                server = Request.Host.ToString(),
-                                players = s.Value.AdvertisedPlayerCount,
-                                name = GameConfiguration.RegistryEnabled ? "Local: " + name : name,
-                                description,
-                                allowedColors = s.Value.Hook.AllowedColors,
-                                instructions = s.Value.Hook.Instructions,
-                                arenaID = s.Value.ArenaID,
-                                arenaKey = s.Value.ArenaID,
-                                worldKey = s.Value.WorldKey,
-                                gameMode = s.Value.GameMode,
-                                isPrivate = s.Value.IsPrivate
-                            };
-                        }));
+                        .Select(s => SerializeLocalWorld(s.Value, nowUtc)));
             }
 
             return worlds;

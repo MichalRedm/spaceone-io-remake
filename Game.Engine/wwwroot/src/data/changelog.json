@@ -1,5 +1,13 @@
 ﻿[
     {
+        "date": "2026-12-30",
+        "changes": [
+            "Added custom private arenas with shareable invite links",
+            "Choose FFA, Duel, Team, or CTF with mode-aware arena sizes and optional bots",
+            "Added live expiry timers and owner controls to copy invites or close rooms"
+        ]
+    },
+    {
         "date": "2026-12-29",
         "changes": [
             "Fixed connection error toast flashing on page refresh",

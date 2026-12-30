@@ -7,6 +7,15 @@ import { escapeHtml } from "../ui/leaderboard";
 import { pressPopup, closePopup } from "../ui/popupUtils";
 import { ArenaLink } from "./arenaLink";
 import { isReplayMode } from "../replay/virtualClock";
+import {
+  clearOwnedPrivateWorld,
+  copyPrivateInviteUrl,
+  deleteOwnedPrivateWorld,
+  formatCountdown,
+  getOwnedPrivateWorld,
+  openCreateWorldModal,
+} from "../ui/privateWorld";
+import { showConnectionErrorToast } from "../ui/toast";
 
 const arenaLinkHelper = new ArenaLink();
 
@@ -36,6 +45,14 @@ export interface WorldInfo {
   gameMode?: string;
   /** Whether the arena is private or unlisted. */
   isPrivate?: boolean;
+  /** Remaining seconds until the hard maximum lifetime expires (private arenas). */
+  remainingSeconds?: number | null;
+  /** Remaining seconds until the empty/idle timeout expires (private arenas). */
+  emptyRemainingSeconds?: number | null;
+  /** Whether zero human players are currently connected (private arenas). */
+  isEmpty?: boolean | null;
+  /** Idle timeout threshold in seconds (private arenas). */
+  idleTimeoutSeconds?: number | null;
   /** Allowed ship skin color themes. */
   allowedColors?: string[];
   [key: string]: unknown;
@@ -109,6 +126,95 @@ function cleanText(raw?: string): string {
 }
 
 let lastPillCount: number | null = null;
+let countdownTimer: ReturnType<typeof setInterval> | null = null;
+let lastSyncTimestampMs = Date.now();
+let pendingCloseConfirmArenaId: string | null = null;
+
+function getEffectiveRemaining(world: WorldInfo): number | null {
+  const elapsedSec = Math.floor((Date.now() - lastSyncTimestampMs) / 1000);
+  const maxRem =
+    typeof world.remainingSeconds === "number"
+      ? Math.max(0, world.remainingSeconds - elapsedSec)
+      : null;
+  const emptyRem =
+    world.isEmpty && typeof world.emptyRemainingSeconds === "number"
+      ? Math.max(0, world.emptyRemainingSeconds - elapsedSec)
+      : null;
+
+  if (maxRem !== null && emptyRem !== null) return Math.min(maxRem, emptyRem);
+  return maxRem ?? emptyRem;
+}
+
+function formatTimerBadgeText(world: WorldInfo): string {
+  const elapsedSec = Math.floor((Date.now() - lastSyncTimestampMs) / 1000);
+  const maxRem =
+    typeof world.remainingSeconds === "number"
+      ? Math.max(0, world.remainingSeconds - elapsedSec)
+      : null;
+  const emptyRem =
+    world.isEmpty && typeof world.emptyRemainingSeconds === "number"
+      ? Math.max(0, world.emptyRemainingSeconds - elapsedSec)
+      : null;
+
+  if (emptyRem !== null && (maxRem === null || emptyRem <= maxRem)) {
+    return `Empty · ${formatCountdown(emptyRem)}`;
+  }
+  if (maxRem !== null) {
+    return formatCountdown(maxRem);
+  }
+  return "";
+}
+
+function tickPrivateCountdowns(): void {
+  if (!allWorlds) return;
+  for (const world of Object.values(allWorlds)) {
+    if (!world.isPrivate || !world.arenaID) continue;
+    const badge = document.getElementById(
+      `world-timer-${escapeHtml(world.arenaID)}`,
+    );
+    if (badge) {
+      const text = formatTimerBadgeText(world);
+      badge.textContent = text;
+      badge.classList.toggle(
+        "world-card__timer--empty",
+        Boolean(world.isEmpty && world.emptyRemainingSeconds != null),
+      );
+    }
+  }
+
+  const activeWorld = resolveWorldInfo(currentJoinedWorldKey);
+  updateSelectorTimer(activeWorld);
+}
+
+function updateSelectorTimer(worldInfo?: WorldInfo): void {
+  const timerEl = document.getElementById("world-selector-timer");
+  if (!timerEl) return;
+  if (!worldInfo?.isPrivate) {
+    timerEl.hidden = true;
+    timerEl.textContent = "";
+    return;
+  }
+  const rem = getEffectiveRemaining(worldInfo);
+  if (rem === null) {
+    timerEl.hidden = true;
+    return;
+  }
+  timerEl.textContent = formatCountdown(rem);
+  timerEl.hidden = false;
+}
+
+function startCountdownTick(): void {
+  if (!countdownTimer) {
+    countdownTimer = setInterval(tickPrivateCountdowns, 1000);
+  }
+}
+
+function stopCountdownTick(): void {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+}
 
 /**
  * Resolves WorldInfo from allWorlds by full URL, worldKey, arenaID, or suffix match.
@@ -191,6 +297,7 @@ function updateSelectorPill(worldInfo?: WorldInfo): void {
     playersEl.textContent = `${count} Online`;
     playersEl.classList.toggle("world-selector__badge--has-players", count > 0);
   }
+  updateSelectorTimer(worldInfo);
 }
 
 function highlightSelectedCard(selectedWorldKey: string | null): void {
@@ -213,7 +320,19 @@ function highlightSelectedCard(selectedWorldKey: string | null): void {
 }
 
 function buildList(response: WorldInfo[]): void {
-  let keys = "";
+  lastSyncTimestampMs = Date.now();
+  const owned = getOwnedPrivateWorld();
+  const hasActiveOwned = Boolean(
+    owned &&
+    response.some(
+      (w) =>
+        w.isPrivate &&
+        w.arenaID &&
+        w.arenaID.toLowerCase() === owned.arenaId.toLowerCase(),
+    ),
+  );
+
+  let keys = hasActiveOwned ? "owned:" : "create:";
   response.forEach((w) => (keys += ":" + w.world));
 
   if (allWorlds != null) {
@@ -230,6 +349,13 @@ function buildList(response: WorldInfo[]): void {
 
     const safeWorld = escapeHtml(world.world);
     const safeName = escapeHtml(world.name);
+    const safeArenaId = escapeHtml(world.arenaID ?? "");
+    const isOwned = Boolean(
+      owned &&
+      world.isPrivate &&
+      world.arenaID &&
+      world.arenaID.toLowerCase() === owned.arenaId.toLowerCase(),
+    );
     const { icon, defaultDesc } = getModeTheme(world);
     const cleanedDesc = cleanText(world.description);
     const displayDesc =
@@ -242,16 +368,31 @@ function buildList(response: WorldInfo[]): void {
 
     const playersCount = world.players ?? 0;
     const isSelected = world.world === currentJoinedWorldKey;
+    const timerText = world.isPrivate ? formatTimerBadgeText(world) : "";
+    const isEmptyWarning = Boolean(
+      world.isPrivate && world.isEmpty && world.emptyRemainingSeconds != null,
+    );
 
     html += `
-      <div id="world-card-${safeWorld}" class="world-card ${isSelected ? "world-card--selected" : ""} ${playersCount === 0 ? "world-card--empty" : ""}" data-world="${safeWorld}">
+      <div id="world-card-${safeWorld}" class="world-card ${world.isPrivate ? "world-card--private" : ""} ${isSelected ? "world-card--selected" : ""} ${playersCount === 0 ? "world-card--empty" : ""}" data-world="${safeWorld}">
         <div class="world-card__header">
           <div class="world-card__title">
-            <i class="fas ${icon}"></i> ${safeName}
+            <i class="fas ${world.isPrivate ? "fa-lock" : icon}"></i> ${safeName}
           </div>
+          ${world.isPrivate ? `<span id="world-timer-${safeArenaId}" class="world-card__timer ${isEmptyWarning ? "world-card__timer--empty" : ""}">${escapeHtml(timerText)}</span>` : ""}
         </div>
         <div class="world-card__body">
           <p class="world-card__desc">${escapeHtml(displayDesc)}</p>
+          ${
+            isOwned
+              ? `
+            <div class="world-card__actions">
+              <button type="button" class="world-card__action-btn" data-pw-copy="${safeArenaId}">Copy Link</button>
+              <button type="button" class="world-card__action-btn world-card__action-btn--danger" data-pw-close="${safeArenaId}">${pendingCloseConfirmArenaId === world.arenaID ? "Confirm Close" : "Close"}</button>
+            </div>
+          `
+              : ""
+          }
         </div>
         <div class="world-card__footer">
           <span class="world-card__players ${playersCount > 0 ? "world-card__players--active" : ""}">
@@ -265,11 +406,21 @@ function buildList(response: WorldInfo[]): void {
     `;
   }
 
+  if (!hasActiveOwned) {
+    html += `
+      <div id="world-card-create-private" class="world-card world-card--create" role="button" tabindex="0">
+        <div class="world-card__create-icon"><i class="fas fa-plus"></i></div>
+        <div class="world-card__create-title">Create Private Arena</div>
+        <p class="world-card__create-desc">Host a temporary room and share an invite link.</p>
+      </div>
+    `;
+  }
+
   const container = document.getElementById("worlds-grid");
   if (container) {
     container.innerHTML = html;
 
-    container.querySelectorAll(".world-card").forEach((card) => {
+    container.querySelectorAll(".world-card[data-world]").forEach((card) => {
       card.addEventListener("click", () => {
         const worldKey = card.getAttribute("data-world");
         if (worldKey) {
@@ -277,6 +428,60 @@ function buildList(response: WorldInfo[]): void {
         }
       });
     });
+
+    const createCard = document.getElementById("world-card-create-private");
+    if (createCard) {
+      createCard.addEventListener("click", () => {
+        openCreateWorldModal();
+      });
+      createCard.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openCreateWorldModal();
+        }
+      });
+    }
+
+    container
+      .querySelectorAll<HTMLButtonElement>("[data-pw-copy]")
+      .forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const arenaId = btn.dataset.pwCopy;
+          if (!arenaId) return;
+          void copyPrivateInviteUrl(arenaId).then((ok) => {
+            if (ok) {
+              btn.textContent = "Copied!";
+              setTimeout(() => {
+                btn.textContent = "Copy Link";
+              }, 2000);
+            }
+          });
+        });
+      });
+
+    container
+      .querySelectorAll<HTMLButtonElement>("[data-pw-close]")
+      .forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const arenaId = btn.dataset.pwClose;
+          if (!arenaId) return;
+          if (pendingCloseConfirmArenaId !== arenaId) {
+            pendingCloseConfirmArenaId = arenaId;
+            btn.textContent = "Confirm Close";
+            setTimeout(() => {
+              if (pendingCloseConfirmArenaId === arenaId) {
+                pendingCloseConfirmArenaId = null;
+                btn.textContent = "Close";
+              }
+            }, 4000);
+            return;
+          }
+          pendingCloseConfirmArenaId = null;
+          void deleteOwnedPrivateWorld(arenaId);
+        });
+      });
   }
 
   const activeWorld = resolveWorldInfo(currentJoinedWorldKey);
@@ -286,6 +491,7 @@ function buildList(response: WorldInfo[]): void {
 }
 
 function updateList(response: WorldInfo[]): void {
+  lastSyncTimestampMs = Date.now();
   for (const world of response) {
     if (allWorlds) allWorlds[world.world] = world;
     const safeWorld = escapeHtml(world.world);
@@ -301,6 +507,19 @@ function updateList(response: WorldInfo[]): void {
         playersContainer.classList.toggle(
           "world-card__players--active",
           hasPlayers,
+        );
+      }
+    }
+
+    if (world.isPrivate && world.arenaID) {
+      const timerEl = document.getElementById(
+        `world-timer-${escapeHtml(world.arenaID)}`,
+      );
+      if (timerEl) {
+        timerEl.textContent = formatTimerBadgeText(world);
+        timerEl.classList.toggle(
+          "world-card__timer--empty",
+          Boolean(world.isEmpty && world.emptyRemainingSeconds != null),
         );
       }
     }
@@ -395,8 +614,20 @@ function refreshList(autoJoinWorld?: string | boolean): void {
 
   firstLoad = false;
 
+  const includeIds = new Set<string>();
+  const owned = getOwnedPrivateWorld();
+  if (owned?.arenaId) includeIds.add(owned.arenaId);
+  const currentInfo = resolveWorldInfo(currentJoinedWorldKey);
+  if (currentInfo?.isPrivate && currentInfo.arenaID) {
+    includeIds.add(currentInfo.arenaID);
+  }
+  const includeParam =
+    includeIds.size > 0
+      ? `&includePrivate=${encodeURIComponent(Array.from(includeIds).join(","))}`
+      : "";
+
   const cacheBuster = `_t=${Date.now()}`;
-  fetch(`/api/v1/world/all?${cacheBuster}`, {
+  fetch(`/api/v1/world/all?${cacheBuster}${includeParam}`, {
     method: "GET",
     cache: "no-store",
     headers: {
@@ -408,6 +639,17 @@ function refreshList(autoJoinWorld?: string | boolean): void {
       ({ success, response }: { success: boolean; response: WorldInfo[] }) => {
         const world = worldConnect;
         if (success) {
+          if (
+            owned?.arenaId &&
+            !response.some(
+              (w) =>
+                w.isPrivate &&
+                w.arenaID &&
+                w.arenaID.toLowerCase() === owned.arenaId.toLowerCase(),
+            )
+          ) {
+            clearOwnedPrivateWorld(owned.arenaId);
+          }
           buildList(response);
 
           if (autoJoin) {
@@ -590,6 +832,7 @@ function hide(): void {
   document.body.classList.remove("lobby");
   showing = false;
   stopPolling();
+  stopCountdownTick();
 
   if (LobbyCallbacks.onLobbyClose) LobbyCallbacks.onLobbyClose();
 }
@@ -602,6 +845,7 @@ function show(): void {
   pressPopup("worlds");
   refreshList(false);
   startPolling();
+  startCountdownTick();
 }
 
 function joinWorld(worldKey: string): void {
@@ -638,6 +882,50 @@ export function toggleLobby(): void {
   else hide();
 }
 
+/**
+ * Registers and immediately joins a newly created private arena.
+ */
+export function selectCreatedPrivateWorld(world: WorldInfo): void {
+  if (!allWorlds) allWorlds = {};
+  allWorlds[world.world] = world;
+  lastKeys = null;
+  lastSyncTimestampMs = Date.now();
+  joinWorld(world.world);
+  refreshList(false);
+}
+
+/**
+ * Handles clean server-side closure or expiration of the currently joined private arena.
+ */
+export function handlePrivateWorldClosed(reason?: string): void {
+  const currentInfo = resolveWorldInfo(currentJoinedWorldKey);
+  if (currentInfo?.arenaID) {
+    clearOwnedPrivateWorld(currentInfo.arenaID);
+  }
+  arenaLinkHelper.clearURLHash();
+  lastKeys = null;
+
+  showConnectionErrorToast(
+    reason === "Private arena not found or expired"
+      ? "This private arena does not exist or has expired."
+      : "This private arena has closed.",
+    5000,
+    true,
+  );
+
+  let fallbackTarget = "default";
+  try {
+    const preferred = localStorage.getItem("spaceone_preferred_world");
+    if (preferred && !preferred.includes("private")) {
+      fallbackTarget = preferred;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  refreshList(fallbackTarget);
+}
+
 window.addEventListener("spaceone:popup-opened", (e: Event) => {
   const customEvent = e as CustomEvent<{ popup?: string }>;
   if (customEvent.detail?.popup === "worlds") {
@@ -648,6 +936,7 @@ window.addEventListener("spaceone:popup-opened", (e: Event) => {
       showing = true;
       refreshList(false);
       startPolling();
+      startCountdownTick();
     }
   }
 });
@@ -661,6 +950,7 @@ window.addEventListener("spaceone:popup-closed", (e: Event) => {
       document.body.classList.remove("lobby");
       showing = false;
       stopPolling();
+      stopCountdownTick();
       if (LobbyCallbacks.onLobbyClose) LobbyCallbacks.onLobbyClose();
     }
   }
