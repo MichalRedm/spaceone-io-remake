@@ -8,7 +8,12 @@ import { GameAudio } from "../audio/gameAudio";
 
 /** Supported popup modal names. */
 export type PopupName =
-  "changelog" | "instructions" | "invalidArena" | "worlds" | "settings";
+  | "changelog"
+  | "instructions"
+  | "invalidArena"
+  | "worlds"
+  | "createWorld"
+  | "settings";
 
 function isPopupOpen(popupEl: HTMLElement | null): boolean {
   if (!popupEl) return false;
@@ -89,6 +94,16 @@ export function bootstrapPopups(): void {
   });
 
   document
+    .querySelectorAll(
+      "#create-world-close, #create-world-back, #create-world-cancel",
+    )
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        closePopup("createWorld");
+      });
+    });
+
+  document
     .querySelectorAll("#settings-close, #settings-back, #settings-done")
     .forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -110,6 +125,12 @@ export function bootstrapPopups(): void {
     "keydown",
     (e) => {
       if (e.key !== "Escape") return;
+      if (isPopupOpen(getPopupElement("createWorld"))) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closePopup("createWorld");
+        return;
+      }
       if (isPopupOpen(getPopupElement("settings"))) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -172,6 +193,8 @@ export function getPopupElement(popupPressed: PopupName): HTMLElement | null {
       return document.getElementById("popup-invalid-arena");
     case "worlds":
       return document.getElementById("popup-worlds");
+    case "createWorld":
+      return document.getElementById("popup-create-world");
     case "settings":
       return document.getElementById("popup-settings");
     default:

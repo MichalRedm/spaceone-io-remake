@@ -1,0 +1,271 @@
+// -----------------------------------------------------------------------------
+// VIEWS: CREATE PRIVATE ARENA MODAL
+// -----------------------------------------------------------------------------
+
+@use "../abstracts" as *;
+
+.create-world-modal-overlay {
+  z-index: $z-index-modal;
+}
+
+.create-world-dialog {
+  width: 540px;
+  max-width: 92vw;
+  max-height: 88vh;
+  background: $color-blue-navy;
+  border: 2px solid $color-blue-primary;
+  border-radius: 10px;
+  box-shadow: 0 0 35px 5px rgba(0, 82, 255, 0.7);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: $font-family-main;
+  color: $color-text-main;
+  padding: 0;
+
+  .modal-dialog__header {
+    height: 52px;
+    background: $color-blue-header;
+    border-bottom: 1px solid $color-blue-border-light;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+
+    .modal-dialog__title {
+      font-size: 1.25em;
+      font-weight: 900;
+      color: $color-text-main;
+      @include text-glow($color-blue-primary);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+
+      i {
+        font-size: 0.9em;
+        color: $color-blue-accent;
+      }
+    }
+
+    .modal-dialog__close {
+      font-size: 24px;
+      color: $color-text-muted;
+      cursor: pointer;
+      padding: 0;
+      transition:
+        color $transition-medium,
+        text-shadow $transition-medium;
+
+      &:hover {
+        color: $color-text-main;
+        text-shadow: 0 0 8px $color-text-main;
+      }
+    }
+  }
+}
+
+.create-world__body {
+  padding: 18px 20px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.create-world__field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.create-world__label {
+  font-size: 0.85em;
+  font-weight: 700;
+  color: $color-text-ice;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.create-world__hint {
+  font-size: 0.8em;
+  color: $color-text-subtle;
+  margin: 0;
+}
+
+.create-world__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+
+  &--compact {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  &--sizes {
+    grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  }
+}
+
+.create-world__chip {
+  background: rgba(10, 25, 55, 0.85);
+  border: 1.5px solid rgba(61, 120, 255, 0.35);
+  border-radius: 8px;
+  color: $color-text-ice;
+  font-family: $font-family-main;
+  font-size: 0.9em;
+  font-weight: 600;
+  padding: 9px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition:
+    border-color $transition-fast,
+    background $transition-fast,
+    box-shadow $transition-fast;
+
+  &:hover {
+    border-color: $color-blue-accent;
+    background: rgba(16, 38, 80, 0.95);
+  }
+
+  &--active {
+    border-color: $color-yellow-border;
+    background: rgba(20, 42, 85, 0.95);
+    color: $color-yellow-primary;
+    box-shadow: 0 0 14px rgba(250, 228, 11, 0.35);
+  }
+}
+
+.create-world__chip-label {
+  font-weight: 700;
+}
+
+.create-world__chip-detail {
+  font-size: 0.78em;
+  color: $color-text-subtle;
+}
+
+.create-world__chip--active .create-world__chip-detail {
+  color: $color-text-ice;
+}
+
+.create-world__input {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(6, 15, 34, 0.9);
+  border: 1.5px solid rgba(61, 120, 255, 0.45);
+  border-radius: 8px;
+  color: $color-text-main;
+  font-family: $font-family-main;
+  font-size: 0.95em;
+  padding: 10px 12px;
+  outline: none;
+  transition:
+    border-color $transition-fast,
+    box-shadow $transition-fast;
+
+  &:focus {
+    border-color: $color-blue-accent;
+    box-shadow: 0 0 12px rgba(61, 120, 255, 0.45);
+  }
+}
+
+.create-world__error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 80, 80, 0.6);
+  background: rgba(120, 15, 15, 0.4);
+  color: #ffb8b8;
+  font-size: 0.85em;
+}
+
+.create-world__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid $color-blue-border-light;
+  background: rgba(0, 22, 60, 0.55);
+}
+
+.create-world__cancel-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  color: $color-text-ice;
+  font-family: $font-family-main;
+  font-size: 0.95em;
+  font-weight: 600;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition:
+    background $transition-fast,
+    border-color $transition-fast;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.45);
+  }
+}
+
+.create-world__submit-btn {
+  cursor: pointer;
+}
+
+.create-world__share-summary {
+  margin: 0;
+  font-size: 0.95em;
+  color: $color-text-ice;
+  line-height: 1.45;
+}
+
+.create-world__share-box {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.create-world__copy-btn {
+  background: rgba(61, 120, 255, 0.25);
+  border: 1.5px solid $color-blue-accent;
+  border-radius: 8px;
+  color: $color-text-main;
+  font-family: $font-family-main;
+  font-size: 0.9em;
+  font-weight: 700;
+  padding: 0 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background $transition-fast,
+    border-color $transition-fast;
+
+  &:hover {
+    background: rgba(61, 120, 255, 0.4);
+  }
+
+  &--copied {
+    border-color: $color-green-dark;
+    color: $color-green-light;
+    background: rgba(113, 255, 0, 0.15);
+  }
+}
+
+@media (max-width: 520px) {
+  .create-world__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .create-world__share-box {
+    flex-direction: column;
+  }
+
+  .create-world__copy-btn {
+    padding: 10px 14px;
+  }
+}

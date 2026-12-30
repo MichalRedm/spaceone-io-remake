@@ -200,4 +200,100 @@
       text-shadow: 0 0 8px rgba(250, 228, 11, 0.5);
     }
   }
+
+  &--create {
+    border: 1.5px dashed rgba(61, 120, 255, 0.65);
+    background: rgba(10, 25, 55, 0.45);
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 8px;
+
+    &:hover {
+      border-style: solid;
+      border-color: $color-yellow-border;
+      background: rgba(16, 38, 80, 0.8);
+      box-shadow: 0 0 22px rgba(250, 228, 11, 0.35);
+    }
+  }
+
+  &__create-icon {
+    font-size: 1.6em;
+    color: $color-blue-accent;
+  }
+
+  &__create-title {
+    font-size: 1.05em;
+    font-weight: 700;
+    color: $color-text-main;
+  }
+
+  &__create-desc {
+    font-size: 0.84em;
+    color: $color-text-subtle;
+    margin: 0;
+  }
+
+  &--private {
+    border-color: rgba(135, 190, 255, 0.55);
+  }
+
+  &__timer {
+    font-size: 0.78em;
+    color: $color-text-ice;
+    background: rgba(0, 40, 100, 0.65);
+    border: 1px solid rgba(61, 120, 255, 0.45);
+    border-radius: 6px;
+    padding: 2px 7px;
+    white-space: nowrap;
+
+    &--empty {
+      border-color: rgba(250, 228, 11, 0.6);
+      color: $color-yellow-primary;
+    }
+  }
+
+  &__actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  &__action-btn {
+    background: rgba(61, 120, 255, 0.2);
+    border: 1px solid rgba(61, 120, 255, 0.45);
+    border-radius: 6px;
+    color: $color-text-ice;
+    font-family: $font-family-main;
+    font-size: 0.78em;
+    font-weight: 600;
+    padding: 4px 8px;
+    cursor: pointer;
+    transition:
+      background $transition-fast,
+      border-color $transition-fast;
+
+    &:hover {
+      background: rgba(61, 120, 255, 0.35);
+      border-color: $color-blue-accent;
+    }
+
+    &--danger {
+      background: rgba(200, 40, 40, 0.2);
+      border-color: rgba(255, 80, 80, 0.5);
+      color: #ffb8b8;
+
+      &:hover {
+        background: rgba(200, 40, 40, 0.38);
+        border-color: #ff6666;
+      }
+    }
+  }
+}
+
+.world-selector__timer {
+  font-size: 0.78em;
+  color: $color-yellow-primary;
+  margin-left: 4px;
+  white-space: nowrap;
 }

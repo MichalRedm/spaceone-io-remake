@@ -35,6 +35,8 @@ export class Connection {
   onConnected: () => void;
   /** Callback fired upon WebSocket disconnection. */
   onDisconnected: () => void;
+  /** Callback fired when the server closes a private arena intentionally. */
+  onPrivateWorldClosed: (reason: string) => void;
   /** Whether client is in reload transition. */
   reloading: boolean;
   /** Whether disconnection was intentional. */
@@ -97,6 +99,7 @@ export class Connection {
     this.onLeaderboard = () => {};
     this.onConnected = () => {};
     this.onDisconnected = () => {};
+    this.onPrivateWorldClosed = () => {};
     this.reloading = false;
     this.disconnecting = false;
     this.connected = false;
@@ -480,6 +483,17 @@ export class Connection {
     console.log("disconnected");
     this.connected = false;
     this.onDisconnected();
+
+    if (
+      !this.disconnecting &&
+      !this.isUnloading &&
+      (event.reason === "Private arena closed" ||
+        event.reason === "Private arena not found or expired")
+    ) {
+      this.disconnecting = false;
+      this.onPrivateWorldClosed(event.reason);
+      return;
+    }
 
     if (!this.disconnecting && !this.isUnloading) {
       if (this.connectionStatusReporting && event.code !== 1001) {

@@ -427,6 +427,11 @@
                 <span id="world-selector-players" class="world-selector__badge"
                   >0 Online</span
                 >
+                <span
+                  id="world-selector-timer"
+                  class="world-selector__timer"
+                  hidden
+                ></span>
                 <span class="world-selector__arrow"
                   ><i class="fas fa-chevron-down"></i
                 ></span>
@@ -602,6 +607,218 @@
             class="modal-dialog__content worlds-modal__content"
           >
             <div id="worlds-grid" class="worlds-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        id="popup-create-world"
+        class="modal-overlay change-log-overlay create-world-modal-overlay"
+        hidden
+      >
+        <div
+          id="create-world-back"
+          class="modal-backdrop invisible-change-log-back"
+        ></div>
+        <div
+          id="create-world-popup"
+          class="modal-dialog create-world-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-world-modal-title"
+        >
+          <div class="modal-dialog__header header">
+            <div id="create-world-modal-title" class="modal-dialog__title title">
+              <i class="fas fa-lock"></i> Create Private Arena
+            </div>
+            <div id="create-world-close" class="modal-dialog__close close">
+              ✕
+            </div>
+          </div>
+
+          <div id="create-world-form-view">
+            <div class="create-world__body">
+              <div class="create-world__field">
+                <span class="create-world__label">Game Mode</span>
+                <div class="create-world__grid">
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-mode="ffa"
+                  >
+                    <span class="create-world__chip-label">FFA</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-mode="duel"
+                  >
+                    <span class="create-world__chip-label">Duel</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-mode="team"
+                  >
+                    <span class="create-world__chip-label">Team</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-mode="ctf"
+                  >
+                    <span class="create-world__chip-label">CTF</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="create-world__field">
+                <span class="create-world__label">Arena Size</span>
+                <div
+                  id="create-world-size-options"
+                  class="create-world__grid create-world__grid--sizes"
+                ></div>
+              </div>
+
+              <div class="create-world__field">
+                <span class="create-world__label">Duration</span>
+                <div class="create-world__grid">
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-duration="30"
+                  >
+                    <span class="create-world__chip-label">30m</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-duration="60"
+                  >
+                    <span class="create-world__chip-label">1h</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-duration="120"
+                  >
+                    <span class="create-world__chip-label">2h</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-duration="240"
+                  >
+                    <span class="create-world__chip-label">4h</span>
+                  </button>
+                </div>
+                <p class="create-world__hint">
+                  Closes automatically after 10 min empty.
+                </p>
+              </div>
+
+              <div id="create-world-bots-section" class="create-world__field">
+                <span class="create-world__label">Bots</span>
+                <div class="create-world__grid create-world__grid--compact">
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-bots="0"
+                  >
+                    <span class="create-world__chip-label">Off</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-bots="3"
+                  >
+                    <span class="create-world__chip-label">Few (3)</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="create-world__chip"
+                    data-pw-bots="6"
+                  >
+                    <span class="create-world__chip-label">Many (6)</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="create-world__field">
+                <label class="create-world__label" for="create-world-name"
+                  >Arena Name (Optional)</label
+                >
+                <input
+                  id="create-world-name"
+                  class="create-world__input"
+                  type="text"
+                  maxlength="24"
+                  placeholder="e.g. Friday Night Duel"
+                />
+              </div>
+
+              <p id="create-world-error" class="create-world__error" hidden></p>
+            </div>
+            <div class="create-world__footer">
+              <button
+                id="create-world-cancel"
+                type="button"
+                class="create-world__cancel-btn"
+              >
+                Cancel
+              </button>
+              <button
+                id="create-world-submit"
+                type="button"
+                class="btn btn--gold create-world__submit-btn"
+              >
+                Create Arena
+              </button>
+            </div>
+          </div>
+
+          <div id="create-world-share-view" hidden>
+            <div class="create-world__body">
+              <p
+                id="private-world-share-summary"
+                class="create-world__share-summary"
+              ></p>
+              <div class="create-world__field">
+                <label
+                  class="create-world__label"
+                  for="private-world-invite-url"
+                  >Invite Link</label
+                >
+                <div class="create-world__share-box">
+                  <input
+                    id="private-world-invite-url"
+                    class="create-world__input"
+                    type="text"
+                    readonly
+                  />
+                  <button
+                    id="private-world-copy-btn"
+                    type="button"
+                    class="create-world__copy-btn"
+                  >
+                    Copy Link
+                  </button>
+                </div>
+              </div>
+              <p class="create-world__hint">
+                You can re-copy this link or close the arena anytime from the
+                World Selector.
+              </p>
+            </div>
+            <div class="create-world__footer">
+              <button
+                id="private-world-enter-btn"
+                type="button"
+                class="btn btn--gold create-world__submit-btn"
+              >
+                Enter Arena
+              </button>
+            </div>
           </div>
         </div>
       </div>

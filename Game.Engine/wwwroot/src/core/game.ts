@@ -44,6 +44,8 @@ import { Events } from "./events";
 import { ArenaLink } from "../network/arenaLink";
 import {
   LobbyCallbacks,
+  handlePrivateWorldClosed,
+  selectCreatedPrivateWorld,
   toggleLobby,
   updateCurrentWorldPlayerCount,
 } from "../network/lobby";
@@ -53,6 +55,7 @@ import * as pixi_tilemap from "pixi-tilemap";
 import "../ui/changelog";
 import "../ui/hintBox";
 import { bootstrapPopups } from "../ui/popupUtils";
+import { initPrivateWorld } from "../ui/privateWorld";
 import { initFeaturedVideo } from "../ui/featuredVideo";
 import { show, hide, fadeIn, animateOpacity } from "../ui/domUtils";
 import { Vector2 } from "../math/vector2";
@@ -69,6 +72,22 @@ let replayDeathMenuEnabled = false;
 let replayPovMode = true;
 
 bootstrapPopups();
+initPrivateWorld({
+  onWorldCreated: (world) => {
+    selectCreatedPrivateWorld(world);
+  },
+  onWorldDeleted: (arenaId) => {
+    if (
+      currentWorld &&
+      currentWorld.isPrivate &&
+      currentWorld.arenaID?.toLowerCase() === arenaId.toLowerCase()
+    ) {
+      handlePrivateWorldClosed("Private arena closed");
+    } else {
+      LobbyCallbacks.joinWorld?.("default");
+    }
+  },
+});
 if (!replayMode) {
   initFeaturedVideo();
 }
@@ -185,6 +204,9 @@ let currentWorld: WorldInfo | false = false;
 Controls.registerCanvas(canvas);
 
 const connection = new Connection();
+connection.onPrivateWorldClosed = (reason: string) => {
+  handlePrivateWorldClosed(reason);
+};
 
 function syncLiveClientSettings(): void {
   connection.bandwidthThrottle = Settings.bandwidth;
