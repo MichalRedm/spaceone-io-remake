@@ -20,13 +20,18 @@ namespace Game.Engine.Networking
 
         public const byte PriorityFarOffScreen = 0;
         public const byte PriorityNearScreen = 1;
-        public const byte PriorityOnScreen = 2;
-        public const byte PriorityOwnFleet = 3;
+        public const byte PriorityStaleOffScreen = 2;
+        public const byte PriorityOnScreen = 3;
+        public const byte PriorityOwnFleet = 4;
 
         private const float OnScreenHalfWidth = 650f;
         private const float OnScreenHalfHeight = 420f;
+        private const float ClientGuardHalfWidth = 750f;
+        private const float ClientGuardHalfHeight = 520f;
         private const float NearScreenHalfWidth = 1050f;
         private const float NearScreenHalfHeight = 800f;
+        private const float ClientGuardDivergenceThreshold = 20f;
+        private const float StaleOffScreenDistanceThreshold = 350f;
 
         private const int MaxBodyPoolSize = 512;
         private const int MaxGroupPoolSize = 256;
@@ -371,20 +376,21 @@ namespace Game.Engine.Networking
 
             public void Project(uint time, Vector2 cameraPosition, uint followFleetId, float stepTimeMs = 40f)
             {
+                byte priority;
                 if (followFleetId != 0 && BodyUpdated.Group != null && BodyUpdated.Group.ID == followFleetId)
                 {
-                    Priority = PriorityOwnFleet;
+                    priority = PriorityOwnFleet;
                 }
                 else
                 {
                     float dx = MathF.Abs(BodyUpdated.Position.X - cameraPosition.X);
                     float dy = MathF.Abs(BodyUpdated.Position.Y - cameraPosition.Y);
                     if (dx <= OnScreenHalfWidth && dy <= OnScreenHalfHeight)
-                        Priority = PriorityOnScreen;
+                        priority = PriorityOnScreen;
                     else if (dx <= NearScreenHalfWidth && dy <= NearScreenHalfHeight)
-                        Priority = PriorityNearScreen;
+                        priority = PriorityNearScreen;
                     else
-                        Priority = PriorityFarOffScreen;
+                        priority = PriorityFarOffScreen;
                 }
 
                 if (HasClient && BodyClient != null)
@@ -407,10 +413,31 @@ namespace Game.Engine.Networking
                             + WEIGHT_SIZE * MathF.Abs(BodyClient.Size - BodyUpdated.Size)
                             + WEIGHT_MODE * MathF.Abs(BodyClient.Mode - BodyUpdated.Mode)
                             + WEIGHT_SPRITE * (BodyClient.Sprite != BodyUpdated.Sprite ? 1f : 0f);
+
+                        if (priority < PriorityOnScreen)
+                        {
+                            float cdx = MathF.Abs(BodyClient.Position.X - cameraPosition.X);
+                            float cdy = MathF.Abs(BodyClient.Position.Y - cameraPosition.Y);
+                            if ((cdx <= OnScreenHalfWidth && cdy <= OnScreenHalfHeight)
+                                || (distance > ClientGuardDivergenceThreshold && cdx <= ClientGuardHalfWidth && cdy <= ClientGuardHalfHeight))
+                            {
+                                priority = PriorityOnScreen;
+                            }
+                            else if (distance > StaleOffScreenDistanceThreshold)
+                            {
+                                priority = PriorityStaleOffScreen;
+                            }
+                            else if (priority < PriorityNearScreen && cdx <= NearScreenHalfWidth && cdy <= NearScreenHalfHeight)
+                            {
+                                priority = PriorityNearScreen;
+                            }
+                        }
                     }
                 }
                 else
                     Error = WEIGHT_MISSING;
+
+                Priority = priority;
             }
         }
     }

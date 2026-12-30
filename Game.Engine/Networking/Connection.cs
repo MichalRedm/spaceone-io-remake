@@ -532,7 +532,7 @@ namespace Game.Engine.Networking
                             if (!IsObserver && this.Bandwidth >= MaxPlayerBandwidth)
                             {
                                 int onScreenLimit = Math.Min(updates.Count, MaxOnScreenBurstUpdates);
-                                while (maxUpdates < onScreenLimit && updates[maxUpdates].Priority >= BodyCache.PriorityOnScreen)
+                                while (maxUpdates < onScreenLimit && updates[maxUpdates].Priority >= BodyCache.PriorityStaleOffScreen)
                                     maxUpdates++;
                             }
                             var updatedGroups = BodyCache.GroupsByError();
