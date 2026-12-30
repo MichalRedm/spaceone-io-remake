@@ -3,7 +3,6 @@ namespace Game.Engine.Core.Weapons
     using Game.API.Common;
     using System;
     using System.Collections.Generic;
-    using System.Linq;
 
     public class ShipWeaponVolley<T> : ActorGroup
         where T : IShipWeapon, new()
@@ -11,7 +10,7 @@ namespace Game.Engine.Core.Weapons
         public Fleet FiredFrom { get; set; }
         public List<IShipWeapon> NewWeapons { get; set; } = new List<IShipWeapon>();
         public List<IShipWeapon> AllWeapons { get; set; } = new List<IShipWeapon>();
-        public List<Tuple<Ship, long>> FiringSequence = new List<Tuple<Ship, long>>();
+        private readonly List<(Ship Ship, long FireBy)> _firingSequence = new List<(Ship, long)>();
         private Action<IShipWeapon> Configure;
 
         public static void FireFrom(Fleet fleet, Action<IShipWeapon> configure = null)
@@ -26,13 +25,10 @@ namespace Game.Engine.Core.Weapons
                 Color = fleet.Color
             };
 
-            for (var i = 0; i < fleet.Ships.Count; i++)
-                volley.FiringSequence.Add(
-                    new Tuple<Ship, long>(
-                        fleet.Ships[i],
-                        fleet.World.Time
-                    )
-                );
+            var ships = fleet.Ships;
+            var fireTime = fleet.World.Time;
+            for (var i = 0; i < ships.Count; i++)
+                volley._firingSequence.Add((ships[i], fireTime));
 
             volley.Init(fleet.World);
         }
@@ -41,47 +37,62 @@ namespace Game.Engine.Core.Weapons
         {
             base.Think();
 
-            var fired = new List<Tuple<Ship, long>>();
-            foreach (var pair in FiringSequence)
+            int count = _firingSequence.Count;
+            if (count > 0)
             {
-                var ship = pair.Item1;
-                var fireBy = pair.Item2;
-
-                if (
-                    ship.Exists
-                    && !ship.PendingDestruction
-                    && !ship.Abandoned
-                    && ship.Fleet != null
-                    && fireBy <= ship.World.Time
-                    && fireBy > 0)
+                int writeIdx = 0;
+                for (int i = 0; i < count; i++)
                 {
+                    var entry = _firingSequence[i];
+                    var ship = entry.Ship;
+                    var fireBy = entry.FireBy;
 
-                    var shipWeapon = new T();
-                    shipWeapon.FireFrom(ship, this);
-                    Configure?.Invoke(shipWeapon);
+                    if (
+                        ship.Exists
+                        && !ship.PendingDestruction
+                        && !ship.Abandoned
+                        && ship.Fleet != null
+                        && fireBy <= ship.World.Time
+                        && fireBy > 0)
+                    {
+                        var shipWeapon = new T();
+                        shipWeapon.FireFrom(ship, this);
+                        Configure?.Invoke(shipWeapon);
 
-                    this.NewWeapons.Add(shipWeapon);
-                    fired.Add(pair);
+                        this.NewWeapons.Add(shipWeapon);
+                    }
+                    else
+                    {
+                        _firingSequence[writeIdx++] = entry;
+                    }
                 }
+
+                if (writeIdx < count)
+                    _firingSequence.RemoveRange(writeIdx, count - writeIdx);
             }
 
-            FiringSequence = FiringSequence.Except(fired).ToList();
-            fired.Clear();
-
-            this.PendingDestruction =
-                this.PendingDestruction
-                || (
-                    !NewWeapons.Any()
-                    && !AllWeapons.Any(b => b.Active)
-                );
+            if (!this.PendingDestruction && NewWeapons.Count == 0)
+            {
+                bool anyActive = false;
+                for (int i = 0; i < AllWeapons.Count; i++)
+                {
+                    if (AllWeapons[i].Active)
+                    {
+                        anyActive = true;
+                        break;
+                    }
+                }
+                if (!anyActive)
+                    this.PendingDestruction = true;
+            }
         }
 
         public override void CreateDestroy()
         {
             base.CreateDestroy();
 
-            foreach (var bullet in NewWeapons)
-                bullet.Init(World);
+            for (int i = 0; i < NewWeapons.Count; i++)
+                NewWeapons[i].Init(World);
 
             AllWeapons.AddRange(NewWeapons);
             NewWeapons.Clear();

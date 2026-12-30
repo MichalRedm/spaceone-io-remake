@@ -43,8 +43,11 @@ namespace Game.Engine.Core.SystemActors
 
         public void CreateDestroy()
         {
-            foreach (var member in Herd.Where(f => !f.Exists).ToList())
-                Herd.Remove(member);
+            for (int i = Herd.Count - 1; i >= 0; i--)
+            {
+                if (!Herd[i].Exists)
+                    Herd.RemoveAt(i);
+            }
 
             while (Herd.Count < DesiredCount())
                 Add();

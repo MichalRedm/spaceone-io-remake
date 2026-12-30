@@ -5,6 +5,7 @@ namespace Game.Engine.Core
     public class Group
     {
         public uint ID { get; set; }
+        internal int WorldGroupIndex = -1;
 
         public bool Exists { get; set; }
         public bool IsDirty { get; set; } = true;

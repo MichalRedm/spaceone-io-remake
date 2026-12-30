@@ -13,6 +13,11 @@ namespace Game.Engine.Core.Weapons
 
         public bool Consumed { get; set; }
 
+        private Vector2 _cachedThrust;
+        private float _cachedAngle;
+        private float _cachedThrustAmount;
+        private bool _hasCachedThrust;
+
         public ShipWeaponBullet()
         {
             CausesCollisions = true;
@@ -22,8 +27,14 @@ namespace Game.Engine.Core.Weapons
         {
             base.Think();
 
-            var thrust = new Vector2(MathF.Cos(Angle), MathF.Sin(Angle)) * ThrustAmount * 10;
-            Momentum = thrust;
+            if (!_hasCachedThrust || Angle != _cachedAngle || ThrustAmount != _cachedThrustAmount)
+            {
+                _cachedAngle = Angle;
+                _cachedThrustAmount = ThrustAmount;
+                _cachedThrust = new Vector2(MathF.Cos(Angle), MathF.Sin(Angle)) * ThrustAmount * 10;
+                _hasCachedThrust = true;
+            }
+            Momentum = _cachedThrust;
 
             if (OwnedByFleet.PendingDestruction)
                 TimeDeath = World.Time;

@@ -187,6 +187,9 @@ namespace Game.Engine.Core.SystemActors.CTF
 
         protected override void CycleThink()
         {
+            if (!World.Hook.CTFMode && Teams.Count == 0)
+                return;
+
             if (GameRestartTime > 0 && World.Time > GameRestartTime)
             {
                 GameRestartTime = 0;
@@ -216,8 +219,13 @@ namespace Game.Engine.Core.SystemActors.CTF
                 }
             }
 
-            var playerCount = Player.GetWorldPlayers(World)
-                .Where(p => p.IsAlive).Count();
+            int playerCount = 0;
+            var worldPlayers = Player.GetWorldPlayers(World);
+            for (int i = 0; i < worldPlayers.Count; i++)
+            {
+                if (worldPlayers[i].IsAlive)
+                    playerCount++;
+            }
 
             if (playerCount == 0)
             {

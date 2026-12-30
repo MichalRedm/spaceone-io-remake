@@ -25,9 +25,14 @@ namespace Game.Engine.Controllers
         {
             var world = Worlds.Find();
             int playerCount;
-            lock (world.Bodies)
+            world.EnterReadLock();
+            try
             {
                 playerCount = Player.GetWorldPlayers(world).Count(p => p != null && !p.IsObserver);
+            }
+            finally
+            {
+                world.ExitReadLock();
             }
 
             return new Server
@@ -66,7 +71,8 @@ namespace Game.Engine.Controllers
             bool isAdmin = (this.SecurityContext?.IsAuthenticated ?? false)
                 && (this.SecurityContext?.SecurityIdentifiers?.Contains("Admin") ?? false);
 
-            lock (world.Bodies)
+            world.EnterReadLock();
+            try
             {
                 return Player.GetWorldPlayers(world)
                     .Where(p => p != null && (includeObservers || !p.IsObserver))
@@ -100,6 +106,10 @@ namespace Game.Engine.Controllers
                         };
                     })
                     .ToList();
+            }
+            finally
+            {
+                world.ExitReadLock();
             }
         }
     }

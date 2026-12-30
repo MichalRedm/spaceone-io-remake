@@ -5,7 +5,8 @@
             "Added custom private arenas with shareable invite links",
             "Choose FFA, Duel, Team, or CTF with mode-aware arena sizes and optional bots",
             "Added live expiry timers and owner controls to copy invites or close rooms",
-            "Smoothed weapon shot cooldown bar animation"
+            "Smoothed weapon shot cooldown bar animation",
+            "Eliminated server lag spikes in crowded arenas"
         ]
     },
     {

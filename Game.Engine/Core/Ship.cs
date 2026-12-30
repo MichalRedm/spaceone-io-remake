@@ -143,8 +143,8 @@ namespace Game.Engine.Core
                     return false;
 
                 // did it actually hit
-                if ((Vector2.Distance(projectedBody.Position, this.Position)
-                        <= this.Size + projectedBody.Size))
+                float hitRadius = this.Size + projectedBody.Size;
+                if (Vector2.DistanceSquared(projectedBody.Position, this.Position) <= hitRadius * hitRadius)
                     return true;
             }
 
@@ -152,8 +152,10 @@ namespace Game.Engine.Core
             {
                 if (projectedBody is SystemActors.CTF.Base
                     || projectedBody is SystemActors.CTF.Flag)
-                    return ((Vector2.Distance(projectedBody.Position, this.Position)
-                            <= this.Size + projectedBody.Size));
+                {
+                    float hitRadius = this.Size + projectedBody.Size;
+                    return Vector2.DistanceSquared(projectedBody.Position, this.Position) <= hitRadius * hitRadius;
+                }
             }
 
             return false;
@@ -364,7 +366,18 @@ namespace Game.Engine.Core
                 float drag = float.IsFinite(World.Hook.DragAbandoned)
                     ? Math.Clamp(World.Hook.DragAbandoned, 0f, 1f)
                     : 0.975f;
-                Momentum = Momentum * drag;
+
+                if (Momentum != Vector2.Zero)
+                {
+                    Vector2 nextMomentum = Momentum * drag;
+                    // Clamp negligible sub-pixel velocity (< 2.5e-5 units/ms => remaining total drift < 0.04 units / 0.075 px at 1080p)
+                    // so stationary abandoned ships stop setting IsDirty and emitting redundant network updates every tick.
+                    const float MinAbandonedSpeedSq = 2.5e-5f * 2.5e-5f;
+                    Momentum = (drag < 1f && nextMomentum.LengthSquared() < MinAbandonedSpeedSq)
+                        ? Vector2.Zero
+                        : nextMomentum;
+                }
+
                 if (AngularVelocity != 0)
                 {
                     AngularVelocity = AngularVelocity * drag;

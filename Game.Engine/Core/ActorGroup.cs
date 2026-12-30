@@ -11,7 +11,7 @@ namespace Game.Engine.Core
             if (this.Exists)
             {
                 World.Actors.Remove(this);
-                World.Groups.Remove(this);
+                World.GroupRemove(this);
                 this.Exists = false;
             }
         }
@@ -21,7 +21,7 @@ namespace Game.Engine.Core
             World = world;
             this.ID = world.GenerateObjectID();
             world.Actors.Add(this);
-            world.Groups.Add(this);
+            world.GroupAdd(this);
 
             this.Exists = true;
         }

@@ -31,8 +31,10 @@ namespace Game.Engine.Core
             var isHit = false;
 
             if (projectedBody is ShipWeaponBullet bullet)
-                isHit = Vector2.Distance(projectedBody.Position, this.Position)
-                    < (projectedBody.Size + this.Size);
+            {
+                float hitRadius = projectedBody.Size + this.Size;
+                isHit = Vector2.DistanceSquared(projectedBody.Position, this.Position) < hitRadius * hitRadius;
+            }
 
             return isHit;
         }

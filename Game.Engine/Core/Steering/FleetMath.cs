@@ -1,41 +1,88 @@
 namespace Game.Engine.Core.Steering
 {
     using System.Collections.Generic;
-    using System.Linq;
     using System.Numerics;
 
     public static class FleetMath
     {
-        public static Vector2 FleetCenterNaive(IEnumerable<Ship> ships, Ship except = null)
+        public static Vector2 FleetCenterNaive(List<Ship> ships, Ship except = null)
         {
-            Vector2 accumlator = Vector2.Zero;
+            Vector2 accumulator = Vector2.Zero;
             int count = 0;
-            foreach (var ship in ships.Where(s => s != except))
+            for (int i = 0; i < ships.Count; i++)
             {
-                accumlator += ship.Position;
+                var ship = ships[i];
+                if (ship == except)
+                    continue;
+                accumulator += ship.Position;
                 count++;
             }
 
             if (count > 0)
-                accumlator /= count;
+                accumulator /= count;
 
-            return accumlator;
+            return accumulator;
+        }
+
+        public static Vector2 FleetCenterNaive(IEnumerable<Ship> ships, Ship except = null)
+        {
+            if (ships is List<Ship> list)
+                return FleetCenterNaive(list, except);
+
+            Vector2 accumulator = Vector2.Zero;
+            int count = 0;
+            foreach (var ship in ships)
+            {
+                if (ship == except)
+                    continue;
+                accumulator += ship.Position;
+                count++;
+            }
+
+            if (count > 0)
+                accumulator /= count;
+
+            return accumulator;
+        }
+
+        public static Vector2 FleetMomentum(List<Ship> ships, Ship except = null)
+        {
+            Vector2 accumulator = Vector2.Zero;
+            int count = 0;
+            for (int i = 0; i < ships.Count; i++)
+            {
+                var ship = ships[i];
+                if (ship == except)
+                    continue;
+                accumulator += ship.Momentum;
+                count++;
+            }
+
+            if (count > 0)
+                accumulator /= count;
+
+            return accumulator;
         }
 
         public static Vector2 FleetMomentum(IEnumerable<Ship> ships, Ship except = null)
         {
-            Vector2 accumlator = Vector2.Zero;
+            if (ships is List<Ship> list)
+                return FleetMomentum(list, except);
+
+            Vector2 accumulator = Vector2.Zero;
             int count = 0;
-            foreach (var ship in ships.Where(s => s != except))
+            foreach (var ship in ships)
             {
-                accumlator += ship.Momentum;
+                if (ship == except)
+                    continue;
+                accumulator += ship.Momentum;
                 count++;
             }
 
             if (count > 0)
-                accumlator /= count;
+                accumulator /= count;
 
-            return accumlator;
+            return accumulator;
         }
     }
 }
